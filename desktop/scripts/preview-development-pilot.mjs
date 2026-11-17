@@ -10,7 +10,7 @@ const server=createServer(async(req,res)=>{try{
  let file;
  if(p==='/')file=join(repo,'apps/desktop/office-development-pilot.html');
  else if(/^\/concepts\/0[1-6]-[a-z-]+\.png$/.test(p))file=join(repo,'docs/design/assets/office-animation',p.split('/').at(-1));
- else if(/^\/(?:office-[a-z-]+\.js|office\.css|vendor\/pixi\.mjs|assets\/office\/[a-z-]+\.png)$/.test(p))file=join(repo,'apps/desktop',p.slice(1));
+ else if(/^\/(?:office-[a-z-]+\.js|office\.css|vendor\/pixi\.mjs|assets\/office\/[a-z0-9-]+\.png)$/.test(p))file=join(repo,'apps/desktop',p.slice(1));
  else{res.writeHead(404);res.end();return;}
  const body=await readFile(file);
  res.writeHead(200,{'content-type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.png')?'image/png':file.endsWith('.css')?'text/css':'text/javascript','cache-control':'no-store','content-security-policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:"});res.end(body);
