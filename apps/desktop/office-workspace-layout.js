@@ -4,9 +4,9 @@ const point=(x,y)=>Object.freeze({x,y});
 export const DEVELOPMENT_PILOT_LAYOUT=Object.freeze({
   door:point(15,80),
   meetingSeat:point(64,86),
-  meetingStand:point(66,88),
+  meetingStand:point(68.85,84.75),
   developmentSeat:point(57,41.9),
-  developmentStand:point(58,49),
+  developmentStand:point(60.75,47.25),
   helperPoints:Object.freeze([point(52,51),point(63,51),point(65,54)]),
   helperBounds:Object.freeze({left:50,right:68,top:48,bottom:56}),
   standDuration:450,
