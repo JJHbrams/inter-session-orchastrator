@@ -14,10 +14,13 @@ export const distance=(a,b)=>Math.hypot((b.x-a.x)*2.6,b.y-a.y);
 export const selection=a=>({sessionId:a.parentId?null:a.sessionId,membershipId:a.parentId?null:a.membershipId,parentId:a.parentId||null,id:a.parentId||a.id});
 const MEETING_STATES=new Set(['idle','queued','waiting','unknown','failed','completed']);
 export const MEETING_SEATS=Object.freeze([{x:64,y:86},{x:54,y:91},{x:42.5,y:85},{x:54,y:64},{x:66.5,y:71},{x:66.5,y:55}]);
+// Fixed camera: authored inward poses keep eyes and chair backs aimed at the chair, including shallow diagonals.
+const MEETING_SEAT_FACINGS=Object.freeze(['back-left','back-left','back-right','front-left','left','front-left']);
 const MEETING_APPROACHES=[{x:37,y:70},{x:40,y:87},{x:42,y:53},{x:73,y:53},{x:72,y:90}];
 const meetingApproach=seat=>MEETING_APPROACHES.reduce((best,node)=>distance(node,seat)<distance(best,seat)?node:best);
 export const SEAT_DIRECTIONS=Object.freeze(['right','front-right','front','front-left','left','back-left','back','back-right']);
 export const facingChair=seat=>{
+ const authored=MEETING_SEATS.findIndex(point=>point.x===seat.x&&point.y===seat.y);if(authored>=0)return MEETING_SEAT_FACINGS[authored];
  const vx=(CHAIR_SEAT.x-seat.x)*2.6,vy=CHAIR_SEAT.y-seat.y;
  const angle=Math.atan2(vy,vx),index=((Math.round(angle/(Math.PI/4))%8)+8)%8;
  return SEAT_DIRECTIONS[index];

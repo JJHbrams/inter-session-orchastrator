@@ -21,11 +21,13 @@ test('chair stays at the whiteboard-front left of the table with a safe approach
  assert.ok(CHAIR_SEAT.x<OFFICE_ANCHORS.table[0]);assert.ok(CHAIR_SEAT.y>OFFICE_ANCHORS.table[1]);assert.equal(floorPoint(CHAIR_SEAT.approach),true);assert.ok(floorPath({x:15,y:80},CHAIR_SEAT.approach).length);
  for(const agent of[{id:'chair',role:'chair',kind:'session',state:'running',zone:'library'},{id:'chair',role:'chair',kind:'session',state:'idle',zone:'table'}])assert.deepEqual(meetingLayout([agent]).get('chair'),CHAIR_SEAT);
 });
-test('six primary meeting seats retain the approved chair-side composite exception and face the chair',()=>{
+test('six primary meeting seats retain their authored inward-facing composite poses',()=>{
  const agents=Array.from({length:8},(_,index)=>({id:`p${index}`,kind:'session',state:'idle',zone:'table'})),reservations=meetingReservations(agents),primary=[...reservations.values()].slice(0,6);
  assert.deepEqual(primary.map(({x,y})=>({x,y})),MEETING_SEATS);assertClearance(primary,12);
  const chairSide=primary.find(seat=>seat.x===54&&seat.y===64);assert.deepEqual(chairSide&&{x:chairSide.x,y:chairSide.y},{x:54,y:64});
- for(const seat of primary){assert.equal(physicalTable(seat),seat===chairSide);assert.equal(seat.seat,true);assert.equal(seat.facing,eighthDirection(seat,CHAIR_SEAT));assert.equal(facingChair(seat),eighthDirection(seat,CHAIR_SEAT));assert.equal(floorPoint(seat.approach),true);}
+ assert.deepEqual(primary.map(seat=>seat.facing),['back-left','back-left','back-right','front-left','left','front-left']);
+ for(const seat of primary){assert.equal(physicalTable(seat),seat===chairSide);assert.equal(seat.seat,true);assert.equal(facingChair(seat),seat.facing);assert.equal(floorPoint(seat.approach),true);}
+ const dynamic={x:60,y:63};assert.equal(facingChair(dynamic),eighthDirection(dynamic,CHAIR_SEAT));
  for(const point of [...reservations.values()].slice(6)){assert.equal(point.seat,false);assert.equal(point.meetingOverflow,true);assertSafeRoute(point);}
 });
 test('twenty-five parent reservations remain unique, routeable, and safely bounded without ellipse overflow',()=>{
@@ -41,7 +43,7 @@ test('eligible parents attend without changing native session or child state',()
  const active={id:'active',nativeId:'native-active',kind:'session',state:'failed',zone:'library'},moving={id:'moving',nativeId:'native-moving',kind:'session',state:'running',zone:'development'},child={id:'child',nativeId:'native-child',kind:'subagent',state:'idle',zone:'table'},left={id:'left',nativeId:'native-left',kind:'session',state:'left',zone:'table'},before=structuredClone([active,moving,child,left]);
  assert.equal(isAtMeeting(active),true);assert.equal(isAtMeeting(moving),false);assert.equal(isAtMeeting(child),false);assert.equal(isAtMeeting(left),false);assert.equal(meetingLayout([active,moving,child,left]).has('active'),true);assert.deepEqual([active,moving,child,left],before);
 });
-test('primary projections retain their chair-facing eighth directions',()=>{assert.deepEqual(MEETING_SEATS.map(facingChair),['left','back-left','back-right','left','left','left']);});
+test('primary projections retain their authored fixed-camera directions',()=>{assert.deepEqual(MEETING_SEATS.map(facingChair),['back-left','back-left','back-right','front-left','left','front-left']);});
 test('active parent membership reserves seats while a peer works so seated peers do not repack',()=>{
  const people=['a','b','c'].map(id=>({id,kind:'session',state:'idle',zone:'table'})),before=meetingLayout(people),working=people.map(agent=>agent.id==='b'?{...agent,state:'running',zone:'development'}:agent),after=meetingLayout(working),reserved=meetingReservations(working);
  for(const id of['a','c'])assert.deepEqual(after.get(id),before.get(id));assert.deepEqual(reserved.get('b'),before.get('b'));assert.equal(after.has('b'),false);
