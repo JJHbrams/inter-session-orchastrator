@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>오피스 애니메이션 이벤트별 컨셉 보드</title>
+  <style>
+    :root { color-scheme: light; font-family: "Malgun Gothic", system-ui, sans-serif; background: #f4f7fb; color: #172033; }
+    body { margin: 0; line-height: 1.65; }
+    header, main, footer { max-width: 1160px; margin: auto; padding-inline: 24px; }
+    header { padding-top: 40px; padding-bottom: 24px; }
+    h1 { margin: 0 0 8px; font-size: clamp(1.6rem, 4vw, 2.5rem); word-break: keep-all; text-wrap: balance; }
+    .notice { border-left: 4px solid #d87b2d; background: #fff4e7; padding: 12px 16px; border-radius: 6px; }
+    nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 0; }
+    nav a { color: #124b8c; background: #e8f0fb; padding: 6px 10px; border-radius: 999px; text-decoration: none; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-bottom: 36px; }
+    article { background: #fff; border: 1px solid #dce3ee; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 7px #25355212; }
+    article img { display: block; width: 100%; height: auto; background: #e9eef5; }
+    .body { padding: 16px 18px 20px; }
+    h2 { margin: 0 0 6px; font-size: 1.2rem; }
+    p { margin: 7px 0; }
+    .meta { color: #526077; font-size: .94rem; }
+    .full { display: inline-block; margin-top: 10px; color: #0d4f94; font-weight: 700; }
+    footer { color: #617088; font-size: .9rem; padding-bottom: 40px; }
+    @media (max-width: 720px) { header, main, footer { padding-inline: 14px; } .grid { grid-template-columns: 1fr; gap: 14px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>오피스 애니메이션 이벤트별 컨셉 보드</h1>
+    <p class="notice">이벤트 흐름과 포즈를 검토하는 컨셉아트입니다. 각 패널의 연결은 모델시트와 파일럿에서 확정합니다.</p>
+    <nav aria-label="컨셉 보드 이동">
+      <a href="#enter">입장</a><a href="#meeting">회의</a><a href="#start-work">작업 시작</a><a href="#workspaces">작업 공간</a><a href="#finish">완료</a><a href="#interrupt">중단·재개</a>
+    </nav>
+  </header>
+  <main class="grid">
+    <article id="enter"><img src="assets/office-animation/01-enter.png" alt="문 접근부터 입장, 지정 좌석 보행, 착석까지의 컨셉 보드"><div class="body"><h2>01. 입장</h2><p>부모 가입: 문 접근 → 입장 → 지정 좌석까지 걷기 → 착석. 보조는 입장 후 담당 작업 공간으로 연결.</p><p class="meta">문턱과 발 기준점, 문 뒤 가림, 좌석 접근점과 좌면 연결을 검토한다.</p><a class="full" href="assets/office-animation/01-enter.png">원본 크기로 보기</a></div></article>
+    <article id="meeting"><img src="assets/office-animation/02-meeting.png" alt="좌장을 바라보며 착석 중립, 경청, 좌장 대화와 취합, 안정 포즈를 보이는 회의 컨셉 보드"><div class="body"><h2>02. 회의</h2><p>대기와 좌장 취합: 착석 중립 → 눈 깜빡임/경청 → 좌장 대화·취합 → 안정 포즈.</p><p class="meta">모두 좌장을 보고, 좌장은 화이트보드 앞 왼쪽 좌장석을 유지한다.</p><a class="full" href="assets/office-animation/02-meeting.png">원본 크기로 보기</a></div></article>
+    <article id="start-work"><img src="assets/office-animation/03-start-work.png" alt="착석에서 기립하고 안전한 통로를 걸어 개발석에 정렬 후 앉는 작업 시작 컨셉 보드"><div class="body"><h2>03. 작업 시작</h2><p>부모 running: 착석 → 기립 → 안전 통로 보행 → 개발석 정렬/착석.</p><p class="meta">동일한 몸체와 의자로 이어지며 가구를 관통하지 않아야 한다.</p><a class="full" href="assets/office-animation/03-start-work.png">원본 크기로 보기</a></div></article>
+    <article id="workspaces"><img src="assets/office-animation/04-workspaces.png" alt="자료실, 개발석, 서버석의 세 행 두 열에서 부모 작업과 보조의 인접 안전 지점 이동을 담은 컨셉 보드"><div class="body"><h2>04. 작업 공간</h2><p>child running: library·development·server의 3행×2열 보드. 부모는 작업하고 보조는 인접 안전 지점 두 곳을 움직인다.</p><p class="meta">가구는 고정이며, 보조는 담당 구역을 벗어나지 않는다.</p><a class="full" href="assets/office-animation/04-workspaces.png">원본 크기로 보기</a></div></article>
+    <article id="finish"><img src="assets/office-animation/05-finish.png" alt="부모의 작업 종료와 자기 좌석 복귀, 보조의 작업 종료와 문으로의 퇴장을 두 행으로 보여주는 컨셉 보드"><div class="body"><h2>05. 완료</h2><p>1행 1→2→3: 부모 작업 정리 → 기립·복귀 보행 → 자기 좌석 착석. 2행 4→5→6: 보조 작업 정리 → 문까지 걷기 → 퇴장.</p><p class="meta">부모는 좌석으로, 보조는 문 뒤에서 제거되는 서로 다른 종료 흐름이다.</p><a class="full" href="assets/office-animation/05-finish.png">원본 크기로 보기</a></div></article>
+    <article id="interrupt"><img src="assets/office-animation/06-interrupt.png" alt="unknown 중립 대기, 같은 배우의 구역 변경 연속, 연결 끊김 정지, 새 관찰 재개를 세 행 두 열로 보여주는 컨셉 보드"><div class="body"><h2>06. 중단·재개</h2><p>unknown 중립 hold, 같은 actor의 zone 변경은 현재 위치에서 계속, disconnect는 정지, 새 관찰에서 재개.</p><p class="meta">actorKey와 현재 위치를 유지하며 문에서 다시 생성하지 않는다.</p><a class="full" href="assets/office-animation/06-interrupt.png">원본 크기로 보기</a></div></article>
+  </main>
+  <footer><a href="0001-office-animation-continuity.md">연속성 계획 문서로 돌아가기</a></footer>
+</body>
+</html>

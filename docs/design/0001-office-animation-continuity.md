@@ -9,7 +9,7 @@ created: 2026-11-17
 ---
 
 <!-- sr:plan
-{"document_type":"decision","reader_questions":["어떤 흐름으로 움직이는가","실제 이벤트와 어떻게 연결되는가","그림이 어떻게 이어지는가","무엇부터 검증하는가"],"section_plan":[{"section":"의도","format":"table"},{"section":"수용 기준","format":"table"},{"section":"확정 사실","format":"table"},{"section":"유스케이스","format":"flowchart+table"},{"section":"파이프라인","format":"flowchart"},{"section":"상태 전이","format":"state_diagram+table"},{"section":"타이밍과 제작 규격","format":"timeline+table"},{"section":"변경 지점","format":"table"},{"section":"잠재 문제","format":"table"},{"section":"착수 순서","format":"bullets"}],"visual_plan":[{"kind":"flowchart","content":"실제 상태에서 화면 동작으로 이어지는 처리","required":true},{"kind":"state_diagram","content":"착석 이동 작업 복귀 및 중단","required":true},{"kind":"timeline","content":"한 세션과 보조의 연속 행동","required":true}],"visual_waiver":[]}
+{"document_type":"decision","reader_questions":["어떤 흐름으로 움직이는가","실제 이벤트와 어떻게 연결되는가","그림이 어떻게 이어지는가","무엇부터 검증하는가"],"section_plan":[{"section":"의도","format":"table"},{"section":"수용 기준","format":"table"},{"section":"확정 사실","format":"table"},{"section":"유스케이스","format":"flowchart+table"},{"section":"파이프라인","format":"flowchart"},{"section":"상태 전이","format":"state_diagram+table"},{"section":"타이밍과 제작 규격","format":"timeline+table"},{"section":"이벤트별 컨셉아트","format":"image_cards+table"},{"section":"변경 지점","format":"table"},{"section":"잠재 문제","format":"table"},{"section":"착수 순서","format":"bullets"}],"visual_plan":[{"kind":"flowchart","content":"실제 상태에서 화면 동작으로 이어지는 처리","required":true},{"kind":"state_diagram","content":"착석 이동 작업 복귀 및 중단","required":true},{"kind":"timeline","content":"한 세션과 보조의 연속 행동","required":true},{"kind":"conceptboard","content":"이벤트별 정적 스토리보드와 연결 기준","required":true}],"visual_waiver":[]}
 -->
 
 # 오피스 애니메이션 이벤트와 동작 연속성
@@ -17,12 +17,13 @@ created: 2026-11-17
 ## 한눈에 보기
 
 - 목적: 세션의 입장·착석·작업·복귀를 끊김 없이 표현하고 보조를 담당 작업 공간에 배치.
-- 현재 상태: 사용자 검토용 기획 초안. 이 문서 외 런타임·스프라이트 변경 없음.
+- 현재 상태: 사용자 검토용 기획·컨셉 초안. 이 문서와 정적 컨셉 보드 외 소프트웨어 코드·런타임·스프라이트 변경 없음.
 - 핵심 결론: 실제 작업 상태와 화면 동작을 분리하고, 연결 포즈와 출입 기준점을 정한 뒤 스프라이트 제작.
 - 원인 또는 판단 근거: 현재 착석·기립은 220ms 교차 페이드이며, 보조는 작업 구역의 고정 보조 위치에 배치됨. 실제 코드 확인은 §3.
 - 결정: 이벤트·상태 전이·클립 연결 규격을 먼저 고정하고 Claude 개발석 한 곳에서 전체 행동을 검증하는 안.
 - 다음 행동: §1~§2와 행동 흐름 검토 → 한 캐릭터의 연속 동작 파일럿 → 작업 공간·provider 확장.
 - 최종 갱신: 2026-11-17, 구현 전 초안.
+- 컨셉 갤러리: [이벤트별 컨셉 보드](office-animation-concepts.html) — 검토용 정적 스토리보드이며 실행 가능한 스프라이트나 구현 증거가 아님.
 
 ## 1. 의도 (Intent)
 
@@ -250,6 +251,57 @@ sequenceDiagram
 | 오클루전 | 벽·가구의 바닥 충돌 영역과 화면 가림 실루엣을 분리. 걷는 동안 매 프레임 깊이·가림 갱신 |
 | 작업석 시점 | 실제 모니터를 향하는 의자/몸체/손 방향을 한 registry에서 선택. 빈 의자·착석·기립·ghost의 선택 규칙 통일 |
 
+## 8. 이벤트별 컨셉아트 (review draft)
+
+아래 이미지는 이벤트 흐름을 검토하기 위한 정적 컨셉 스토리보드다.
+
+- 실행 가능한 스프라이트, 런타임 연결, 실제 애니메이션 구현의 증거는 아니다.
+- 한 보드가 여러 이벤트를 포괄할 때에도 아래 표의 패널 순서와 연결 점검 항목을 따른다.
+- 전체 이미지는 [컨셉 갤러리](office-animation-concepts.html)에서 볼 수 있다.
+
+| 보드 | 로컬 이미지 | 사건·패널 매핑 | 연속성 점검 |
+|---|---|---|---|
+| 01 입장 | [01-enter.png](assets/office-animation/01-enter.png) | 부모 `가입`: 문 접근 → 입장 → 지정 좌석까지 걷기 → 착석. 보조는 문 통과 후 04의 담당 작업 공간으로 연결 | 문턱·발 기준점, 문 뒤 가림 후 한 번만 등장, 좌석 접근점과 좌면 연결 |
+| 02 회의 | [02-meeting.png](assets/office-animation/02-meeting.png) | `idle/queued/waiting` 및 좌장 `취합`: 착석 중립 → 눈 깜빡임/경청 → 좌장 대화·취합 → 안정 포즈 | 전원 좌장을 향하고 좌장은 화이트보드 앞 왼쪽 좌장석 유지; 의자·몸 크기·시선 고정 |
+| 03 작업 시작 | [03-start-work.png](assets/office-animation/03-start-work.png) | 부모 `running + zone 확인`: 착석 → 기립 → 안전 통로 보행 → 개발석 정렬/착석 | 같은 몸체와 의자를 사용하고, 통로 이탈·가구 관통 없이 좌면/발 접점이 이어짐 |
+| 04 작업 공간 | [04-workspaces.png](assets/office-animation/04-workspaces.png) | child `running`: 3행×2열의 library·development·server에서 부모 작업 + 보조가 인접 안전 지점 두 곳을 이동 | 각 구역의 가구는 고정. 보조는 부모 담당 구역 안에서만 짧게 왕복하고 구역·가림·정지점 점유를 유지 |
+| 05 완료 | [05-finish.png](assets/office-animation/05-finish.png) | 1행 부모 `completed` 1→2→3: 작업 정리 → 기립·복귀 보행 → 자기 좌석 착석. 2행 보조 `completed` 4→5→6: 작업 정리 → 문까지 걷기 → 퇴장 | 부모와 보조의 종료 목적을 분리; 부모는 자기 좌석, 보조는 문 뒤에서 제거. 중복 완료로 재등장하지 않음 |
+| 06 중단·재개 | [06-interrupt.png](assets/office-animation/06-interrupt.png) | unknown `중립 hold`, 같은 actor `zone 변경 후 현재 위치에서 계속`, disconnect `정지`, 새 관찰 `재개` | actorKey·현재 바닥 좌표·좌석을 보존. 문에서 재생성하지 않고, hold 중 이동/반복을 멈춘 뒤 확인된 최신 관찰에서만 재개 |
+
+### 01. 입장 — 문 가림에서 착석까지
+
+![입장 컨셉: 문 접근, 입장, 좌석 접근, 착석](assets/office-animation/01-enter.png)
+
+### 02. 대기와 좌장 취합 — 같은 좌석에서 작은 동작
+
+![대기와 좌장 취합 컨셉: 중립, 경청, 대화, 중립 복귀](assets/office-animation/02-meeting.png)
+
+### 03. 작업 시작 — 기립에서 작업석 착석까지
+
+![작업 시작 컨셉: 손 정리, 기립, 통로 보행, 개발석 착석](assets/office-animation/03-start-work.png)
+
+### 04. 작업 공간과 보조 — 이동과 정지 작업의 반복
+
+![자료실 개발석 서버석에서의 부모 작업과 보조 순회 컨셉](assets/office-animation/04-workspaces.png)
+
+### 05. 완료 — 부모는 복귀, 보조는 퇴장
+
+![완료 컨셉: 위쪽은 부모의 자기 좌석 복귀, 아래쪽은 보조의 문 퇴장](assets/office-animation/05-finish.png)
+
+### 06. 중단과 재개 — 같은 캐릭터의 위치 유지
+
+![상태 미확인 중립 대기, 작업 구역 변경, 연결 정지와 재개 컨셉](assets/office-animation/06-interrupt.png)
+
+- 생성 도구: 내장 image_gen. [프롬프트와 원본 출처](assets/office-animation/generation-prompts.json).
+- 그림은 키 장면의 연출 초안이며, 픽셀 단위 연속성·정확한 좌석 수·가구 좌표는 §7의 모델시트와 실제 장면 검수로 확정한다.
+
+### 보드 간 연결 계약
+
+- 01의 착석 종료와 02의 착석 중립은 같은 좌석·좌면점·시선 기준을 공유한다.
+- 02의 착석 중립에서 03의 기립을 시작하며, 03의 개발석 착석은 04의 development 작업 포즈로 이어진다.
+- 04의 작업 중 완료는 05의 해당 행으로만 분기한다. 부모 복귀와 보조 퇴장을 서로 대체하지 않는다.
+- 01~05 어느 구간에서든 관찰이 불명확하거나 끊기면 06의 hold 규칙을 우선한다. 재개는 마지막 유효 위치에서 이뤄진다.
+
 ## 9. 변경 지점
 
 | 파일 | 변경 |
@@ -290,5 +342,3 @@ sequenceDiagram
 - [ ] 4. 승인된 계약으로 library/server와 Codex 확장. 좌장 취합과 고정 좌석 회귀 검수 (AC-3, AC-5, AC-7).
 - [ ] 5. running/unknown 혼합 보조·동시 순회·5개 부모+9개 보조 및 세 해상도 검증 (AC-4, AC-5, AC-6, AC-9).
 - [ ] 6. 원속도/느린 접합/동선 표시/일반 장면 증거를 제시. 이후 배포 요청 시 새 설치 파일을 별도로 검증하며 실행 중 앱 보존 (AC-8, AC-9).
-
-
