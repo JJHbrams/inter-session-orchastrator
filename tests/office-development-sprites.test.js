@@ -10,6 +10,7 @@ test('whole-character asset selection honors seats and development direction',()
 
 test('unknown and local stationary states do not select a walking frame',()=>{
  assert.equal(pilotSpriteChoice({phase:'hold'}).row,0);
+ assert.deepEqual(pilotSpriteChoice({phase:'hold',observedState:'unknown',seat:'meeting',seatMix:1,facing:'back-left'}),{kind:'composite',asset:'claude-chair-composite',row:0,column:5});
  assert.equal(pilotSpriteChoice({phase:'localWork',zone:'development'}).row,0);
 });
 
