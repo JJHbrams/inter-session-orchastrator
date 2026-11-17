@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CHAIR_SEAT,MEETING_SEATS,brief,canStand,distance,facingChair,floorPath,floorPoint,isAtMeeting,meetingLayout,meetingReservations,spot,stationSpot,supportLayout,TABLE_SLOTS,WORK_STATIONS} from '../apps/desktop/office-pixi-model.js';
+import {CHAIR_SEAT,MEETING_SEATS,OFFICE_ANCHORS,brief,canStand,distance,facingChair,floorPath,floorPoint,isAtMeeting,meetingLayout,meetingReservations,spot,stationSpot,supportLayout,TABLE_SLOTS,WORK_STATIONS} from '../apps/desktop/office-pixi-model.js';
 import {roomContains,segmentClear,routeFloor,ACTOR_FOOT_RADIUS} from '../apps/desktop/office-scene-space.js';
 
 const physicalTable=point=>((point.x-53.4)/9)**2+((point.y-72.5)/11.5)**2<1;
 const assertSafeRoute=point=>{assert.equal(canStand(point),true);assert.ok(floorPath({x:15,y:80},point).length);};
 const assertClearance=(points,minimum)=>{for(let i=0;i<points.length;i++)for(let j=i+1;j<points.length;j++)assert.ok(distance(points[i],points[j])>=minimum,`${points[i].x},${points[i].y} and ${points[j].x},${points[j].y}`);};
+const eighthDirection=(from,to)=>['right','front-right','front','front-left','left','back-left','back','back-right'][((Math.round(Math.atan2(to.y-from.y,(to.x-from.x)*2.6)/(Math.PI/4))%8)+8)%8];
 const actualOffice=()=>[
  {id:'session-daeun',nativeId:'claude-chair-001',sessionId:'session-daeun',membershipId:'member-daeun',label:'다은',provider:'claude',role:'chair',kind:'session',state:'unknown',activity:'none',zone:'table'},
  ...['minji','seojun','yujin','hyunwoo'].map((name,index)=>({id:`session-${name}`,nativeId:`claude-parent-00${index + 2}`,sessionId:`session-${name}`,membershipId:`member-${name}`,label:name,provider:'claude',kind:'session',state:'completed',activity:'responding',zone:'table'})),
@@ -15,14 +16,16 @@ const actualOffice=()=>[
 
 test('table anchors are approved safe floor slots',()=>{for(let i=0;i<TABLE_SLOTS.length;i++){const point=spot({id:`a${i}`,zone:'table',state:'queued'},i);assert.deepEqual([point.x,point.y],TABLE_SLOTS[i]);assert.equal(floorPoint(point),true);}});
 test('floor routing has only safe sampled segments',()=>{const path=floorPath({x:40,y:79},{x:58,y:50}),all=[{x:40,y:79},...path];assert.ok(path.length);for(let i=1;i<all.length;i++)for(let sample=0;sample<=24;sample++)assert.equal(floorPoint({x:all[i-1].x+(all[i].x-all[i-1].x)*sample/24,y:all[i-1].y+(all[i].y-all[i-1].y)*sample/24}),true);});
-test('chair is fixed behind the oval, faces the participants, and clears the whiteboard',()=>{
- assert.deepEqual(CHAIR_SEAT,{x:54,y:64,zone:'table',seat:true,facing:'front',chair:true,approach:{x:42,y:53,zone:'table'}});assert.equal(floorPoint(CHAIR_SEAT.approach),true);
+test('chair stays at the whiteboard-front left of the table with a safe approach',()=>{
+ assert.deepEqual(CHAIR_SEAT,{x:45,y:71,zone:'table',seat:true,facing:'front-right',chair:true,approach:{x:42,y:76,zone:'table'}});
+ assert.ok(CHAIR_SEAT.x<OFFICE_ANCHORS.table[0]);assert.ok(CHAIR_SEAT.y>OFFICE_ANCHORS.table[1]);assert.equal(floorPoint(CHAIR_SEAT.approach),true);assert.ok(floorPath({x:15,y:80},CHAIR_SEAT.approach).length);
  for(const agent of[{id:'chair',role:'chair',kind:'session',state:'running',zone:'library'},{id:'chair',role:'chair',kind:'session',state:'idle',zone:'table'}])assert.deepEqual(meetingLayout([agent]).get('chair'),CHAIR_SEAT);
 });
-test('six primary meeting seats are finite, outside the physical table, and face the chair',()=>{
+test('six primary meeting seats retain the approved chair-side composite exception and face the chair',()=>{
  const agents=Array.from({length:8},(_,index)=>({id:`p${index}`,kind:'session',state:'idle',zone:'table'})),reservations=meetingReservations(agents),primary=[...reservations.values()].slice(0,6);
  assert.deepEqual(primary.map(({x,y})=>({x,y})),MEETING_SEATS);assertClearance(primary,12);
- for(const seat of primary){assert.equal(physicalTable(seat),false);assert.equal(seat.seat,true);assert.notEqual(seat.facing,undefined);assert.equal(floorPoint(seat.approach),true);}
+ const chairSide=primary.find(seat=>seat.x===54&&seat.y===64);assert.deepEqual(chairSide&&{x:chairSide.x,y:chairSide.y},{x:54,y:64});
+ for(const seat of primary){assert.equal(physicalTable(seat),seat===chairSide);assert.equal(seat.seat,true);assert.equal(seat.facing,eighthDirection(seat,CHAIR_SEAT));assert.equal(facingChair(seat),eighthDirection(seat,CHAIR_SEAT));assert.equal(floorPoint(seat.approach),true);}
  for(const point of [...reservations.values()].slice(6)){assert.equal(point.seat,false);assert.equal(point.meetingOverflow,true);assertSafeRoute(point);}
 });
 test('twenty-five parent reservations remain unique, routeable, and safely bounded without ellipse overflow',()=>{
@@ -38,14 +41,14 @@ test('eligible parents attend without changing native session or child state',()
  const active={id:'active',nativeId:'native-active',kind:'session',state:'failed',zone:'library'},moving={id:'moving',nativeId:'native-moving',kind:'session',state:'running',zone:'development'},child={id:'child',nativeId:'native-child',kind:'subagent',state:'idle',zone:'table'},left={id:'left',nativeId:'native-left',kind:'session',state:'left',zone:'table'},before=structuredClone([active,moving,child,left]);
  assert.equal(isAtMeeting(active),true);assert.equal(isAtMeeting(moving),false);assert.equal(isAtMeeting(child),false);assert.equal(isAtMeeting(left),false);assert.equal(meetingLayout([active,moving,child,left]).has('active'),true);assert.deepEqual([active,moving,child,left],before);
 });
-test('rear primary projections retain back-left, back, and back-right directions',()=>{const facings=new Set(MEETING_SEATS.map(facingChair));assert.ok(facings.has('back-left'));assert.ok(facings.has('back'));assert.ok(facings.has('back-right'));});
+test('primary projections retain their chair-facing eighth directions',()=>{assert.deepEqual(MEETING_SEATS.map(facingChair),['left','back-left','back-right','left','left','left']);});
 test('active parent membership reserves seats while a peer works so seated peers do not repack',()=>{
  const people=['a','b','c'].map(id=>({id,kind:'session',state:'idle',zone:'table'})),before=meetingLayout(people),working=people.map(agent=>agent.id==='b'?{...agent,state:'running',zone:'development'}:agent),after=meetingLayout(working),reserved=meetingReservations(working);
  for(const id of['a','c'])assert.deepEqual(after.get(id),before.get(id));assert.deepEqual(reserved.get('b'),before.get('b'));assert.equal(after.has('b'),false);
 });
 test('actual five-parent and nine-child snapshot is stable, unique, reachable, and keeps meaningful head clearance',()=>{
  const agents=actualOffice(),before=structuredClone(agents),reservations=meetingReservations(agents),meeting=meetingLayout(agents),support=supportLayout(agents,reservations),children=[...support.values()],targets=[...meeting.values(),...children];
- assert.equal(meeting.size,5);assert.equal(support.size,9);assert.equal(new Set(targets.map(point=>`${point.x},${point.y}`)).size,targets.length);assertClearance(children,12);
+ assert.equal(meeting.size,5);assert.equal(support.size,9);assert.equal(new Set(targets.map(point=>`${point.x},${point.y}`)).size,targets.length);assertClearance([...meeting.values()],12);assertClearance(children,12);
  for(const child of children){assert.equal(child.zone,'support');assert.equal(child.seat,false);assert.equal(TABLE_SLOTS.some(([x,y])=>x===child.x&&y===child.y),false);assertSafeRoute(child);for(const parent of meeting.values())assert.ok(distance(child,parent)>=16);}
  assert.deepEqual(agents,before);const shuffled=[...agents].reverse(),again=supportLayout(shuffled,meetingReservations(shuffled));assert.deepEqual([...support],[...again]);
 });

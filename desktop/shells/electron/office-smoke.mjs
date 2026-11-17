@@ -8,7 +8,6 @@ export async function pixiSmokeInPage(){
  let probe,host,monitorTimer;const runtimeErrors=[];const runtimeError=e=>runtimeErrors.push(String(e.message||e.reason||e));window.addEventListener('error',runtimeError);
  try{
   const {createOfficePixiScene}=await import('/office-pixi-scene.js');
-  const {CHAIR_SEAT}=await import('/office-pixi-model.js');
   const {canStand,roomContains,segmentClear}=await import('/office-scene-space.js');
   host=document.createElement('div');host.className='office-artboard';host.style.cssText='position:fixed;left:0;top:0;width:520px;height:200px;transform:none;pointer-events:none;z-index:10';document.body.append(host);
   probe=createOfficePixiScene({document,host});probe.setRoom('smoke-office');probe.setPresentation({collapsed:false,visible:true,reducedMotion:false});
@@ -31,8 +30,8 @@ export async function pixiSmokeInPage(){
    const idleGeometry=await collect('smoke-peer',3200);
    const span=(samples,key)=>Math.max(...samples.map(s=>s[key]))-Math.min(...samples.map(s=>s[key]));
    result.officeIdleRegistrationStable=new Set(idleGeometry.map(s=>s.pose)).size>=2&&idleGeometry.every(s=>s.width>0&&s.height>0&&s.scaleX>0&&s.scaleY>0)&&span(idleGeometry,'width')<=1.5&&span(idleGeometry,'height')<=2&&span(idleGeometry,'y')<=2;
-   const chair=node('smoke-chair');result.officeChairCrowned=chair.dataset.crown==='true'&&chair.dataset.chair==='true';
-   result.officeChairFacingParticipants=chair.dataset.seated==='true'&&chair.dataset.facing==='front'&&Number(chair.dataset.seatX)===CHAIR_SEAT.x&&Number(chair.dataset.seatY)===CHAIR_SEAT.y;
+   const chair=node('smoke-chair'),chairSeat={x:45,y:71},eighthDirection=(from,to)=>['right','front-right','front','front-left','left','back-left','back','back-right'][((Math.round(Math.atan2(to.y-from.y,(to.x-from.x)*2.6)/(Math.PI/4))%8)+8)%8];result.officeChairCrowned=chair.dataset.crown==='true'&&chair.dataset.chair==='true';
+   result.officeChairFacingParticipants=chair.dataset.seated==='true'&&chair.dataset.facing==='front-right'&&Number(chair.dataset.seatX)===chairSeat.x&&Number(chair.dataset.seatY)===chairSeat.y&&chairSeat.x<53.4&&chairSeat.y>67&&members().every(n=>n?.dataset.seated==='true'&&n.dataset.facing===eighthDirection({x:Number(n.dataset.seatX),y:Number(n.dataset.seatY)},chairSeat));
    result.officeSeatedParticipants=members().every(n=>atMeeting(n)&&n.dataset.crown==='false');
    const transitionStart=Date.now(),transitionFrame=Number(canvas.dataset.frame||0);
    probe.setSnapshot({agents:[...agents.map(a=>a.role==='chair'?a:{...a,state:'running',activity:a.id==='smoke-peer'?'coding':'reading',zone:a.id==='smoke-peer'?'development':'library',updatedAt:'work'}),{id:'smoke-server-child',sessionId:'server-child',parentId:'smoke-peer',label:'벽 뒤 경로 검증',provider:'codex',kind:'subagent',role:'worker',state:'running',activity:'terminal',zone:'server',updatedAt:'work'}]});
