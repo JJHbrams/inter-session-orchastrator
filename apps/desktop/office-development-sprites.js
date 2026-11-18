@@ -19,6 +19,7 @@ const transitionStep=(actor,clip,reverse,seat)=>{
 };
 const classic=(row,column)=>({kind:'sprites',row,column,anchorMode:'floor',chairSeat:null,mirror:false});
 const action=(row,column,prop)=>({kind:'action',asset:'claude-travel',row,column,prop,anchorMode:'floor',chairSeat:null,mirror:false});
+const travelFrame=actor=>Math.floor((actor.walkDistance||0)/3.5)%4;
 
 export const pilotTransitionUrls=()=>[...new Set([...Object.values(CLAUDE_PILOT_TRANSITIONS.clips).map(clip=>clip.url),CLAUDE_SPRITE_ASSET.url,OFFICE_ACTION_ASSETS['claude-travel'].url])];
 
@@ -28,7 +29,8 @@ export const pilotSpriteChoice=(actor,time=0)=>{
  if(phase==='sitting')return transitionStep(actor,actor.seat==='development'?'developmentSit':'meetingRise',actor.seat==='meeting',actor.seat||'meeting');
  if(phase==='working'&&actor.seat==='development')return seatPick('typing',Math.floor(time/180)%clipFrames('typing'),'development');
  if(phase==='seated'&&actor.seat==='meeting')return seatPick('meetingRise',actor.observedState==='running'&&time%4400>=4160?1:0,'meeting');
- if(phase==='entering'&&actor.kind==='subagent'&&actor.entryProp)return action(actor.entryProp==='fileFolder'?1:0,0,actor.entryProp);
+ if(phase==='entering'&&actor.kind==='subagent'&&actor.entryProp)return action(actor.entryProp==='fileFolder'?2:(/left$/.test(facing)?1:0),travelFrame(actor),actor.entryProp);
+ if(phase==='taskMoving'&&actor.kind==='subagent'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return action(2,travelFrame(actor),'fileFolder');
  if(phase==='approachingSeat'||phase==='leavingSeat'){
   const progress=Math.max(0,Math.min(1,actor.phaseProgress||0));
   if(progress<.16||progress>.84)return sharedNeutral('development');
@@ -39,6 +41,7 @@ export const pilotSpriteChoice=(actor,time=0)=>{
   if(actor.visualTask==='coding')return classic(1,0);
   if(actor.visualTask==='terminal')return classic(1,1);
   if(phase==='taskWork'&&actor.visualTask==='research'&&actor.helperStage==='collecting')return classic(0,3);
+  if(phase==='taskWork'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return action(2,0,'fileFolder');
  }
  if(phase==='aligning'||phase==='localWork'||phase==='hold')return neutralFor(facing);
  if(WALKING.has(phase)){
