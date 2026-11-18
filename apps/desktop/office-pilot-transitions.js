@@ -1,4 +1,4 @@
-// Canonical whole-bitmap bridges. Shared neutral poses are reused at handoffs; no independent anatomy.
+// Whole bitmap animation clips and fixed foot/chair registration.
 export const CLAUDE_PILOT_TRANSITIONS = {
   "clips": {
     "meetingRise": {
@@ -35,7 +35,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             217
           ],
           "foot": [
-            314.0,
+            314,
             304
           ],
           "body": [
@@ -53,7 +53,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             216
           ],
           "foot": [
-            515.0,
+            515,
             304
           ],
           "body": [
@@ -89,7 +89,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             182
           ],
           "foot": [
-            941.0,
+            941,
             304
           ],
           "body": [
@@ -121,7 +121,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             164
           ],
           "foot": [
-            81.0,
+            81,
             589
           ],
           "body": [
@@ -143,7 +143,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             166
           ],
           "foot": [
-            289.0,
+            289,
             589
           ],
           "body": [
@@ -161,7 +161,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             200
           ],
           "foot": [
-            498.0,
+            498,
             589
           ],
           "body": [
@@ -197,7 +197,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             203
           ],
           "foot": [
-            917.0,
+            917,
             589
           ],
           "body": [
@@ -243,7 +243,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             210
           ],
           "foot": [
-            87.0,
+            87,
             1193
           ],
           "body": [
@@ -279,7 +279,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             211
           ],
           "foot": [
-            504.0,
+            504,
             1193
           ],
           "body": [
@@ -361,7 +361,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             180
           ],
           "foot": [
-            522.0,
+            522,
             877
           ],
           "body": [
@@ -407,7 +407,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             178
           ],
           "foot": [
-            107.0,
+            107,
             877
           ],
           "body": [
@@ -443,7 +443,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             177
           ],
           "foot": [
-            523.0,
+            523,
             876
           ],
           "body": [
@@ -502,7 +502,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
       ]
     },
     "neutralFrontRight": {
-      "url": "/assets/office/claude-canonical-bridge-v6.png",
+      "url": "/assets/office/claude-canonical-front-v5.png",
       "size": [
         1254,
         1254
@@ -510,21 +510,21 @@ export const CLAUDE_PILOT_TRANSITIONS = {
       "bodyHeight": 139,
       "frames": [
         {
-          "frame": [
-            1077,
-            699,
-            145,
-            178
+          "body": [
+            874,
+            707,
+            130,
+            139
           ],
           "foot": [
-            1149.5,
-            875
+            939,
+            876
           ],
-          "body": [
-            1084,
-            705,
-            131,
-            140
+          "frame": [
+            866,
+            700,
+            145,
+            178
           ]
         }
       ]
@@ -545,7 +545,7 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             174
           ],
           "foot": [
-            940.0,
+            940,
             1181
           ],
           "body": [
@@ -581,6 +581,172 @@ export const CLAUDE_PILOT_TRANSITIONS = {
             1014,
             109,
             140
+          ]
+        }
+      ]
+    },
+    "rearBriefcaseWalk": {
+      "url": "/assets/office/claude-carry-rear-v1.png",
+      "size": [
+        1774,
+        887
+      ],
+      "bodyHeight": 229,
+      "authoredFacing": "back-right",
+      "frames": [
+        {
+          "frame": [
+            84,
+            69,
+            281,
+            312
+          ],
+          "body": [
+            95,
+            79,
+            232,
+            230
+          ],
+          "foot": [
+            211,
+            379
+          ]
+        },
+        {
+          "frame": [
+            528,
+            69,
+            269,
+            311
+          ],
+          "body": [
+            539,
+            79,
+            231,
+            228
+          ],
+          "foot": [
+            654.5,
+            378
+          ]
+        },
+        {
+          "frame": [
+            972,
+            69,
+            286,
+            310
+          ],
+          "body": [
+            982,
+            79,
+            232,
+            229
+          ],
+          "foot": [
+            1098,
+            377
+          ]
+        },
+        {
+          "frame": [
+            1416,
+            69,
+            266,
+            311
+          ],
+          "body": [
+            1427,
+            79,
+            230,
+            229
+          ],
+          "foot": [
+            1542,
+            378
+          ]
+        }
+      ]
+    },
+    "rearFileFolderWalk": {
+      "url": "/assets/office/claude-document-rear-v2.png",
+      "size": [
+        2172,
+        724
+      ],
+      "bodyHeight": 345,
+      "authoredFacing": "back-right",
+      "frames": [
+        {
+          "frame": [
+            86,
+            119,
+            364,
+            459
+          ],
+          "body": [
+            102,
+            134,
+            332,
+            345
+          ],
+          "foot": [
+            268,
+            576
+          ]
+        },
+        {
+          "frame": [
+            630,
+            119,
+            363,
+            452
+          ],
+          "body": [
+            646,
+            134,
+            331,
+            344
+          ],
+          "foot": [
+            811.5,
+            569
+          ]
+        },
+        {
+          "frame": [
+            1173,
+            119,
+            363,
+            459
+          ],
+          "body": [
+            1189,
+            134,
+            331,
+            344
+          ],
+          "foot": [
+            1354.5,
+            576
+          ]
+        },
+        {
+          "frame": [
+            1717,
+            119,
+            361,
+            458
+          ],
+          "body": [
+            1732,
+            134,
+            331,
+            345
+          ],
+          "foot": [
+            1897.5,
+            575
           ]
         }
       ]

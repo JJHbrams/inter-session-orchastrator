@@ -1,5 +1,6 @@
 import {OFFICE_ACTION_ASSETS,OFFICE_ACTION_GEOMETRY} from './office-action-frames.js';
 import {CLAUDE_PILOT_TRANSITIONS} from './office-pilot-transitions.js';
+import {pilotTravelDirection} from './office-pilot-facing.js';
 
 export const CLAUDE_SPRITE_ASSET=Object.freeze({url:'/assets/office/claude-sprites.png',columns:4,rows:2,size:[1774,887],frames:[[87,80,282,307],[525,80,282,307],[964,79,278,308],[1401,82,290,306],[80,525,319,307],[518,527,300,304],[955,513,287,318],[1405,530,310,301]],bodies:[[98,90,259,245],[537,89,270,242],[975,89,257,246],[1411,82,270,271]],bodyHeight:245});
 const WALKING=new Set(['walking','entering','exiting','localMoving','taskMoving','approachingSeat','leavingSeat']);
@@ -18,8 +19,23 @@ const transitionStep=(actor,clip,reverse,seat)=>{
  return seatPick(clip,index,seat,{reverse});
 };
 const classic=(row,column)=>({kind:'sprites',row,column,anchorMode:'floor',chairSeat:null,mirror:false});
-const action=(row,column,prop)=>({kind:'action',asset:'claude-travel',row,column,prop,anchorMode:'floor',chairSeat:null,mirror:false});
+const action=(row,column,prop,mirror=false)=>({kind:'action',asset:'claude-travel',row,column,prop,anchorMode:'floor',chairSeat:null,mirror});
 const travelFrame=actor=>Math.floor((actor.walkDistance||0)/3.5)%4;
+const travelPick=(actor,index=travelFrame(actor),prop=null)=>{
+ const direction=pilotTravelDirection(actor.facing||'front');
+ if(prop){
+  if(direction.rear)return {...transition(prop==='fileFolder'?'rearFileFolderWalk':'rearBriefcaseWalk',index,{mirror:direction.mirror}),prop};
+  return action(prop==='fileFolder'?2:0,index,prop,direction.mirror);
+ }
+ return transition(direction.rear?'backWalk':'frontWalk',index,{mirror:direction.mirror});
+};
+export const pilotBitmapFacing=pick=>{
+ let facing=pick.kind==='action'?(pick.row===1?'front-left':'front-right'):
+ pick.clip==='neutralSide'?'left':pick.clip==='neutralBack'?'back':pick.clip==='meetingRise'?'back-left':
+ ['frontWalk','neutralFrontRight'].includes(pick.clip)?'front-right':pick.kind==='transition'?'back-right':'front';
+ if(pick.mirror)facing=({'front-right':'front-left','front-left':'front-right','back-right':'back-left','back-left':'back-right',right:'left',left:'right'})[facing]||facing;
+ return facing;
+};
 
 export const pilotTransitionUrls=()=>[...new Set([...Object.values(CLAUDE_PILOT_TRANSITIONS.clips).map(clip=>clip.url),CLAUDE_SPRITE_ASSET.url,OFFICE_ACTION_ASSETS['claude-travel'].url])];
 
@@ -30,24 +46,23 @@ export const pilotSpriteChoice=(actor,time=0)=>{
  if(phase==='seated'&&actor.seat==='development')return seatPick('typing',0,'development');
  if(phase==='working'&&actor.seat==='development')return seatPick('typing',Math.floor(time/180)%clipFrames('typing'),'development');
  if(phase==='seated'&&actor.seat==='meeting')return seatPick('meetingRise',actor.observedState==='running'&&time%4400>=4160?1:0,'meeting');
- if(phase==='entering'&&actor.kind==='subagent'&&actor.entryProp)return action(actor.entryProp==='fileFolder'?2:(/left$/.test(facing)?1:0),travelFrame(actor),actor.entryProp);
- if(phase==='taskMoving'&&actor.kind==='subagent'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return action(2,travelFrame(actor),'fileFolder');
+ if(phase==='entering'&&actor.kind==='subagent'&&actor.entryProp)return travelPick(actor,travelFrame(actor),actor.entryProp);
+ if(phase==='taskMoving'&&actor.kind==='subagent'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return travelPick(actor,travelFrame(actor),'fileFolder');
  if(phase==='approachingSeat'||phase==='leavingSeat'){
   const progress=Math.max(0,Math.min(1,actor.phaseProgress||0));
-  if(progress<.16||progress>.84)return sharedNeutral('development');
-  const index=Math.min(clipFrames('backWalk')-1,1+Math.floor((progress-.16)/.68*2));
-  return transition('backWalk',index,{reverse:phase==='leavingSeat'});
+  if(progress<.16||progress>.84)return neutralFor(facing);
+  const index=Math.min(3,Math.floor((progress-.16)/.68*4));
+  return travelPick(actor,index);
  }
  if((phase==='localWork'||phase==='taskWork')&&actor.kind==='subagent'){
   if(actor.visualTask==='coding')return classic(1,0);
   if(actor.visualTask==='terminal')return classic(1,1);
   if(phase==='taskWork'&&actor.visualTask==='research'&&actor.helperStage==='collecting')return classic(0,3);
-  if(phase==='taskWork'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return action(2,0,'fileFolder');
+  if(phase==='taskWork'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return travelPick(actor,0,'fileFolder');
  }
- if(phase==='aligning'||phase==='localWork'||phase==='hold')return neutralFor(facing);
+ if(['aligning','seatAligning','exitAligning','localWork','hold'].includes(phase))return neutralFor(facing);
  if(WALKING.has(phase)){
-  const clip=/^front|^right$/.test(facing)?'frontWalk':'backWalk';
-  return transition(clip,Math.floor((actor.walkDistance||0)/3.5)%clipFrames(clip),{mirror:clip==='backWalk'&&facing==='back-left'});
+  return travelPick(actor);
  }
  if(actor.kind==='subagent'){
   if(actor.visualTask==='coding')return classic(1,0);
@@ -68,7 +83,7 @@ export function createOfficeDevelopmentSprite(P,{id='actor',atlases}){
   if(pick.kind==='transition'){
    const clip=CLAUDE_PILOT_TRANSITIONS.clips[pick.clip];index=pick.reverse?clip.frames.length-1-pick.index:pick.index;geo=clip.frames[index];frame=geo.frame;base=atlases[clip.url];key=`${clip.url}:${frame.join(',')}`;nominal=clip.bodyHeight||geo.body[3];url=clip.url;
   }else if(pick.kind==='action'){
-   asset=OFFICE_ACTION_ASSETS[pick.asset];index=pick.row*asset.columns+pick.column;geo=OFFICE_ACTION_GEOMETRY[pick.asset][index];frame=geo.frame||asset.frames[index];base=atlases[asset.url];key=`${asset.url}:${frame.join(',')}`;nominal=geo.head[3];url=asset.url;
+   asset=OFFICE_ACTION_ASSETS[pick.asset];index=pick.row*asset.columns+pick.column;geo=OFFICE_ACTION_GEOMETRY[pick.asset][index];frame=geo.frame||asset.frames[index];base=atlases[asset.url];key=`${asset.url}:${frame.join(',')}`;nominal=194;url=asset.url;
   }else{
    asset=CLAUDE_SPRITE_ASSET;index=pick.row*asset.columns+pick.column;frame=asset.frames[index];geo={frame,body:asset.bodies[index]||frame};base=atlases[asset.url];key=`${asset.url}:${frame.join(',')}`;nominal=asset.bodyHeight;url=asset.url;
   }
@@ -78,7 +93,7 @@ export function createOfficeDevelopmentSprite(P,{id='actor',atlases}){
   const foot=geo.foot||[frame[0]+frame[2]/2,frame[1]+frame[3]],body=geo.body||geo.head||frame,scale=52/nominal;
   sprite.anchor.set((foot[0]-frame[0])/frame[2],(foot[1]-frame[1])/frame[3]);sprite.scale.set(pick.mirror?-scale:scale,scale);
   root._bodyBounds={x:body[0],y:body[1],width:body[2],height:body[3],asset:pick.clip||pick.asset||'claude-sprites',index,registeredHeight:52,sourceBodyHeight:nominal};
-  root._sourceURL=url;root._pick={...pick,index,actualIndex:index};
+  root._sourceURL=url;root._bitmapFacing=pilotBitmapFacing(pick);root._pick={...pick,index,actualIndex:index};
  };
  return {root,update(actor,time){root._actor=actor;if((actor.phase==='hold'||actor.phase==='finishing'||['unknown','failed'].includes(actor.observedState))&&root._pick)return;set(actor,time);},destroy(){for(const view of root._views?.values()||[])view.destroy?.();root.destroy?.({children:true})}};
 }

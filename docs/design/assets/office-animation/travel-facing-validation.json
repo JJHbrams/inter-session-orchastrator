@@ -1,0 +1,436 @@
+{
+  "validatedAt": "2026-11-18T08:17:26.513Z",
+  "branch": "feat/pilot-travel-facing-20261118",
+  "scope": "isolated Claude pilot; multi-session expansion deferred at user direction",
+  "tests": {
+    "pass": 103,
+    "fail": 0
+  },
+  "motion": {
+    "modes": [
+      {
+        "mode": "coding",
+        "ok": true,
+        "samples": 2373,
+        "checkedMovingSamples": 805,
+        "minDot": 0.4061384660534375,
+        "headingCounts": {
+          "back-left": 13,
+          "back-right": 70,
+          "back": 1,
+          "left": 319,
+          "right": 310,
+          "front-right": 22,
+          "front-left": 70
+        },
+        "seenRearDocument": false,
+        "errors": []
+      },
+      {
+        "mode": "research",
+        "ok": true,
+        "samples": 2879,
+        "checkedMovingSamples": 1126,
+        "minDot": 0.4048564500452673,
+        "headingCounts": {
+          "back-left": 13,
+          "back-right": 72,
+          "left": 430,
+          "right": 429,
+          "front-left": 71,
+          "front": 50,
+          "back": 49,
+          "front-right": 12
+        },
+        "seenRearDocument": true,
+        "errors": []
+      }
+    ],
+    "againstMotion": [],
+    "textureMismatch": [],
+    "unsafeFloor": [],
+    "discardedDocumentUsed": [],
+    "ok": true
+  },
+  "grid": {
+    "ok": true,
+    "cases": [
+      {
+        "prop": "none",
+        "directions": [
+          {
+            "intended": "right",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-canonical-front-v5.png",
+            "frame": {
+              "x": 246,
+              "y": 698,
+              "width": 139,
+              "height": 177
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front-right",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-canonical-front-v5.png",
+            "frame": {
+              "x": 246,
+              "y": 698,
+              "width": 139,
+              "height": 177
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-canonical-front-v5.png",
+            "frame": {
+              "x": 246,
+              "y": 698,
+              "width": 139,
+              "height": 177
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front-left",
+            "bitmap": "front-left",
+            "source": "/assets/office/claude-canonical-front-v5.png",
+            "frame": {
+              "x": 246,
+              "y": 698,
+              "width": 139,
+              "height": 177
+            },
+            "mirror": true
+          },
+          {
+            "intended": "left",
+            "bitmap": "front-left",
+            "source": "/assets/office/claude-canonical-front-v5.png",
+            "frame": {
+              "x": 246,
+              "y": 698,
+              "width": 139,
+              "height": 177
+            },
+            "mirror": true
+          },
+          {
+            "intended": "back-left",
+            "bitmap": "back-left",
+            "source": "/assets/office/claude-canonical-bridge-v6.png",
+            "frame": {
+              "x": 244,
+              "y": 699,
+              "width": 140,
+              "height": 175
+            },
+            "mirror": true
+          },
+          {
+            "intended": "back",
+            "bitmap": "back-right",
+            "source": "/assets/office/claude-canonical-bridge-v6.png",
+            "frame": {
+              "x": 244,
+              "y": 699,
+              "width": 140,
+              "height": 175
+            },
+            "mirror": false
+          },
+          {
+            "intended": "back-right",
+            "bitmap": "back-right",
+            "source": "/assets/office/claude-canonical-bridge-v6.png",
+            "frame": {
+              "x": 244,
+              "y": 699,
+              "width": 140,
+              "height": 175
+            },
+            "mirror": false
+          }
+        ]
+      },
+      {
+        "prop": "briefcase",
+        "directions": [
+          {
+            "intended": "right",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 436,
+              "y": 52,
+              "width": 239,
+              "height": 262
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front-right",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 436,
+              "y": 52,
+              "width": 239,
+              "height": 262
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 436,
+              "y": 52,
+              "width": 239,
+              "height": 262
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front-left",
+            "bitmap": "front-left",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 436,
+              "y": 52,
+              "width": 239,
+              "height": 262
+            },
+            "mirror": true
+          },
+          {
+            "intended": "left",
+            "bitmap": "front-left",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 436,
+              "y": 52,
+              "width": 239,
+              "height": 262
+            },
+            "mirror": true
+          },
+          {
+            "intended": "back-left",
+            "bitmap": "back-left",
+            "source": "/assets/office/claude-carry-rear-v1.png",
+            "frame": {
+              "x": 528,
+              "y": 69,
+              "width": 269,
+              "height": 311
+            },
+            "mirror": true
+          },
+          {
+            "intended": "back",
+            "bitmap": "back-right",
+            "source": "/assets/office/claude-carry-rear-v1.png",
+            "frame": {
+              "x": 528,
+              "y": 69,
+              "width": 269,
+              "height": 311
+            },
+            "mirror": false
+          },
+          {
+            "intended": "back-right",
+            "bitmap": "back-right",
+            "source": "/assets/office/claude-carry-rear-v1.png",
+            "frame": {
+              "x": 528,
+              "y": 69,
+              "width": 269,
+              "height": 311
+            },
+            "mirror": false
+          }
+        ]
+      },
+      {
+        "prop": "fileFolder",
+        "directions": [
+          {
+            "intended": "right",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 799,
+              "y": 772,
+              "width": 222,
+              "height": 267
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front-right",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 799,
+              "y": 772,
+              "width": 222,
+              "height": 267
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front",
+            "bitmap": "front-right",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 799,
+              "y": 772,
+              "width": 222,
+              "height": 267
+            },
+            "mirror": false
+          },
+          {
+            "intended": "front-left",
+            "bitmap": "front-left",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 799,
+              "y": 772,
+              "width": 222,
+              "height": 267
+            },
+            "mirror": true
+          },
+          {
+            "intended": "left",
+            "bitmap": "front-left",
+            "source": "/assets/office/claude-travel.png",
+            "frame": {
+              "x": 799,
+              "y": 772,
+              "width": 222,
+              "height": 267
+            },
+            "mirror": true
+          },
+          {
+            "intended": "back-left",
+            "bitmap": "back-left",
+            "source": "/assets/office/claude-document-rear-v2.png",
+            "frame": {
+              "x": 1173,
+              "y": 119,
+              "width": 363,
+              "height": 459
+            },
+            "mirror": true
+          },
+          {
+            "intended": "back",
+            "bitmap": "back-right",
+            "source": "/assets/office/claude-document-rear-v2.png",
+            "frame": {
+              "x": 1173,
+              "y": 119,
+              "width": 363,
+              "height": 459
+            },
+            "mirror": false
+          },
+          {
+            "intended": "back-right",
+            "bitmap": "back-right",
+            "source": "/assets/office/claude-document-rear-v2.png",
+            "frame": {
+              "x": 1173,
+              "y": 119,
+              "width": 363,
+              "height": 459
+            },
+            "mirror": false
+          }
+        ]
+      }
+    ]
+  },
+  "video": {
+    "errors": [],
+    "movies": [
+      {
+        "mode": "coding",
+        "time": 26.1457,
+        "width": 1218,
+        "height": 468,
+        "error": null
+      },
+      {
+        "mode": "research",
+        "time": 28.898899,
+        "width": 1218,
+        "height": 468,
+        "error": null
+      }
+    ],
+    "slow": 0.25,
+    "ok": true
+  },
+  "preservation": {
+    "processes": [
+      {
+        "id": 49924,
+        "samePath": true,
+        "sameStart": true
+      },
+      {
+        "id": 55108,
+        "samePath": true,
+        "sameStart": true
+      },
+      {
+        "id": 44724,
+        "samePath": true,
+        "sameStart": true
+      },
+      {
+        "id": 49960,
+        "samePath": true,
+        "sameStart": true
+      },
+      {
+        "id": 50048,
+        "samePath": true,
+        "sameStart": true
+      },
+      {
+        "id": 58788,
+        "samePath": true,
+        "sameStart": true
+      }
+    ],
+    "installerSame": true,
+    "shortcutSame": true,
+    "ok": true
+  },
+  "sourceSHA256": {
+    "apps/desktop/office-pilot-facing.js": "918633e8b8c91dbcafc4187ba65f1f1c83b1cd6de674a2da43f0932474561932",
+    "apps/desktop/office-animation-controller.js": "ae6dfe42da812e5df26093eff009f647e3846f949c7c9e29e5625c20a689d159",
+    "apps/desktop/office-development-sprites.js": "ed30a26fc031ed6267a778fc25da91e6f7bc4a005b9edf2e703191fbc9224a1e",
+    "apps/desktop/office-pilot-transitions.js": "d2964a315b17332656ee52f089b31795ce8947c1ef6cab28207fe196f7302e3d",
+    "apps/desktop/office-development-pilot.js": "bab08e6b06ee98c80b2e14d4141a59744af71365cb8ef0916117b96d52eb8af0",
+    "apps/desktop/assets/office/claude-carry-rear-v1.png": "5225a8acc57125a37830f066e116ffedf9890aba16174139f1be790106f6d01d",
+    "apps/desktop/assets/office/claude-document-rear-v2.png": "6cb0feeeb05b0973c4596bee81df4ce6ccbd0499e7d9b0f2913fada2bc28c480"
+  },
+  "notes": [
+    "Eight travel directions use the current four quarter-view orientations; this is not eight uniquely authored viewpoints.",
+    "Direction consistency is evaluated separately from overall naturalness, which remains subject to user visual review.",
+    "Rejected rear document row is excluded; v2 exposes only the body-occluded document spine/edge."
+  ],
+  "ok": true
+}

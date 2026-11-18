@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {pilotSpriteChoice,createOfficeDevelopmentSprite,pilotTransitionUrls} from '../apps/desktop/office-development-sprites.js';
+import {CLAUDE_PILOT_TRANSITIONS} from '../apps/desktop/office-pilot-transitions.js';
 
 test('interaction picks state their fixed chair ownership and shared endpoints stay on the floor',()=>{
  assert.deepEqual(pilotSpriteChoice({phase:'seated',seat:'meeting',seatMix:1,facing:'back-left'}),{kind:'transition',clip:'meetingRise',index:0,reverse:false,mirror:false,anchorMode:'meeting',chairSeat:'meeting'});
@@ -14,14 +15,14 @@ test('floor movement uses only canonical front/back walks and correct back-left 
  assert.equal(front.clip,'frontWalk');assert.equal(front.anchorMode,'floor');assert.equal(front.chairSeat,null);
  const rear=pilotSpriteChoice({phase:'walking',facing:'back-left',walkDistance:8});
  assert.equal(rear.clip,'backWalk');assert.equal(rear.mirror,true);
- const approach=pilotSpriteChoice({phase:'approachingSeat',phaseProgress:.5,facing:'back-right'});
- assert.equal(approach.clip,'backWalk');assert.ok([1,2].includes(approach.index));assert.equal(approach.chairSeat,null);
- assert.equal(pilotSpriteChoice({phase:'leavingSeat',phaseProgress:.5,facing:'back-right'}).reverse,true);
+ const approach=pilotSpriteChoice({phase:'approachingSeat',phaseProgress:.5,facing:'back-left'});
+ assert.equal(approach.clip,'backWalk');assert.ok([1,2].includes(approach.index));assert.equal(approach.chairSeat,null);assert.equal(approach.mirror,true);
+ const leave=pilotSpriteChoice({phase:'leavingSeat',phaseProgress:.5,facing:'front-right'});assert.equal(leave.reverse,false);assert.equal(leave.clip,'frontWalk');
 });
 
 test('helper semantic poses reserve entry props and do not turn coding into a book',()=>{
  const bag=pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'briefcase',facing:'back-left',walkDistance:8});
- assert.equal(bag.asset,'claude-travel');assert.deepEqual([bag.row,bag.column],[1,2]);
+ assert.equal(bag.clip,'rearBriefcaseWalk');assert.equal(bag.index,2);assert.equal(bag.mirror,true);assert.equal(bag.prop,'briefcase');
  const file=pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'fileFolder',walkDistance:8});
  assert.deepEqual([file.row,file.column,file.prop],[2,2,'fileFolder']);
  const coding=pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'coding'});
@@ -140,4 +141,33 @@ test('a reduced-motion development seat keeps the complete seated work raster',(
 
 test('the authored left profile is mirrored only for a right-facing turn',()=>{
  assert.equal(pilotSpriteChoice({phase:'aligning',facing:'left'}).mirror,false);assert.equal(pilotSpriteChoice({phase:'aligning',facing:'right'}).mirror,true);
+});
+
+const headingCases=[
+ ['right',1,0,'frontWalk',false,'front-right'],['front-right',1,1,'frontWalk',false,'front-right'],['front',0,1,'frontWalk',false,'front-right'],['front-left',-1,1,'frontWalk',true,'front-left'],
+ ['left',-1,0,'frontWalk',true,'front-left'],['back-left',-1,-1,'backWalk',true,'back-left'],['back',0,-1,'backWalk',false,'back-right'],['back-right',1,-1,'backWalk',false,'back-right']
+];
+test('actual walking texture and signed sprite scale agree with every travel heading',()=>{
+ const vectors={'front-right':[1,1],'front-left':[-1,1],'back-right':[1,-1],'back-left':[-1,-1]};
+ for(const phase of ['walking','exiting','localMoving','taskMoving'])for(const [facing,dx,dy,clip,mirror,visible]of headingCases){
+  const env=spriteRuntime(),p=createOfficeDevelopmentSprite(env.P,{atlases:env.atlases});p.update({kind:'subagent',phase,facing,walkDistance:0},0);const f=p.root.children[0].texture.frame,expected=CLAUDE_PILOT_TRANSITIONS.clips[clip].frames[0].frame;
+  assert.deepEqual([f.x,f.y,f.width,f.height],expected,phase+':'+facing);assert.equal(p.root.children[0].sizeScale.x<0,mirror);assert.equal(p.root._bitmapFacing,visible);const v=vectors[visible];assert.ok(dx*v[0]+dy*v[1]>0,'bitmap cannot look against displacement');p.destroy();
+ }
+});
+test('carried entry and research delivery resolve real rear or mirrored front bitmaps',()=>{
+ for(const prop of ['briefcase','fileFolder'])for(const [facing,,,plainClip,mirror]of headingCases){
+  const env=spriteRuntime(),p=createOfficeDevelopmentSprite(env.P,{atlases:env.atlases});
+  p.update({kind:'subagent',phase:'entering',facing,entryProp:prop,walkDistance:0},0);const pick=p.root._pick;
+  if(plainClip==='backWalk'){const clip=prop==='briefcase'?'rearBriefcaseWalk':'rearFileFolderWalk';assert.equal(pick.clip,clip);assert.equal(p.root._sourceURL,prop==='fileFolder'?'/assets/office/claude-document-rear-v2.png':'/assets/office/claude-carry-rear-v1.png');const f=p.root.children[0].texture.frame;assert.deepEqual([f.x,f.y,f.width,f.height],CLAUDE_PILOT_TRANSITIONS.clips[clip].frames[0].frame)}else{assert.equal(pick.asset,'claude-travel');assert.equal(pick.row,prop==='fileFolder'?2:0)}
+  assert.equal(p.root.children[0].sizeScale.x<0,mirror);p.destroy();
+ }
+ const back=pilotSpriteChoice({kind:'subagent',phase:'taskMoving',facing:'back-left',visualTask:'research',helperStage:'delivering',walkDistance:8});assert.equal(back.clip,'rearFileFolderWalk');assert.equal(back.mirror,true);
+});
+test('front-right neutral uses the inspected right-facing frame from the front sheet',()=>{
+ const env=spriteRuntime(),p=createOfficeDevelopmentSprite(env.P,{atlases:env.atlases});p.update({phase:'exitAligning',facing:'front-right'},0);assert.equal(p.root._sourceURL,'/assets/office/claude-canonical-front-v5.png');const f=p.root.children[0].texture.frame;assert.deepEqual([f.x,f.y,f.width,f.height],[866,700,145,178]);p.destroy();
+});
+
+test('front carried poses use one full-body scale even when the document hides orange lobes',()=>{
+ const env=spriteRuntime(),p=createOfficeDevelopmentSprite(env.P,{atlases:env.atlases});
+ for(const prop of ['briefcase','fileFolder'])for(const distance of [0,4,8,12]){p.update({kind:'subagent',phase:'entering',facing:'front-right',entryProp:prop,walkDistance:distance},0);assert.equal(p.root.children[0].sizeScale.y,52/194);assert.equal(p.root._bodyBounds.sourceBodyHeight,194)}p.destroy();
 });

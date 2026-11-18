@@ -1,0 +1,105 @@
+{
+  "tool": "image_gen.imagegen",
+  "prompts": {
+    "rearProps": "Use case: stylized-concept, production whole-bitmap animation sprites.\nCreate ONE transparent sprite atlas, precisely FOUR columns and TWO rows (eight separated whole-character frames), no guides or text, generous transparent gutters.\nReferences: image1 claude-canonical-bridge-v6.png is the PRIMARY exact character design, specifically row3 (the third row), first four REAR walking poses. Image2 claude-travel.png supplies ONLY the briefcase and file-folder prop design.\nSubject: the SAME short orange spiky Claude mascot, orange starburst itself is the entire body, tiny dark gloves and short charcoal boots attach directly to the starburst. Absolutely NO extra torso, pelvis, long legs, human anatomy or new character style.\nALL EIGHT cells are REAR THREE-QUARTER views walking AWAY from camera towards screen UPPER RIGHT. No eyes, mouth or facial features visible on the back. Keep the same angular starburst silhouette, same body scale and proportions and same boot length in every frame. Never face camera.\nRow1: carries the original small brown leather briefcase, visible at the side in a tiny dark gloved hand. Four consecutive walk cycle phases (left boot advances, feet pass, right boot advances, feet pass); hands and briefcase swing slightly as one coherent whole pose.\nRow2: carries the original cream white file-folder / document wallet tucked against the outer side. Same four walk phases, same travel heading UPPER RIGHT. The folder is a side prop seen from behind; do not draw a white page floating over the back.\nConsistent registration: starburst height and width constant across all cells; feet share one horizontal floor baseline within each row, centered actor root. Gait and prop follow the direction of movement, not a reverse moonwalk. Draw complete starburst, tiny hands/boots and carried prop in each cell.\nVisual style: match the reference atlas, warm orange with darker edge shading and crisp dark outlines, sprite illustration, no new 3D rendering. Same orange lobe shape and short limbs as rear-walk reference. No chairs, desks, background, shadows, scenery or ground patch. Genuine alpha transparency around each character and between limbs. No checkerboard, grid, labels, decorative effects or duplicated ghost poses.",
+    "rearDocumentCorrection": "Edit/generate a corrective whole-bitmap sprite strip for the attached Claude mascot. The previous bottom row is REJECTED: its document was presented to the camera as though a front-view document pose had been attached to the back. Correct that physical error.\nOutput ONLY FOUR equal columns in ONE horizontal row, four consecutive rear-three-quarter walking cycle poses on genuinely transparent background. Match the existing short orange starburst mascot silhouette and original tiny attached gloves/boots exactly. No new torso or long limbs.\nCamera is BEHIND the character, looking at its BACK as it walks away toward the UPPER RIGHT of the screen. Its front and whatever it holds in front of its body are mostly OCCLUDED by its orange body. No eyes/mouth visible.\nThe mascot carries a slim cream paper folder UNDER ITS RIGHT ARM, tight against its RIGHT SIDE, with the folder plane aligned with its walking direction. It is NOT showing a page to the viewer. From behind we see ONLY a NARROW cream rear-cover edge and thin spine projecting slightly beyond the outer RIGHT contour, roughly one fifth the width of the rejected page. The inner 70-80 percent of the folder is hidden behind/alongside the orange body. Back cover is PLAIN CREAM, NO document lines, no text, no symbols. Do NOT display a full rectangular sheet across or beside its back.\nHand mechanics: right elbow/upper arm mostly occluded by the orange silhouette, a tiny dark glove wraps under the folder near its lower outward edge; from behind only the BACK/knuckle edge of this glove is visible. NO palm-facing-the-camera presentation grip, no detached mitten or floating folder. Left tiny arm swings naturally.\nFeet mechanics: rear heels and outer sides of the short boots are visible; toes point away/up-right with the gait. Do not reuse frontal boots that read as stepping down toward camera. Four coherent walk-cycle phases with slight alternating feet and left-arm swing; body and folder stay the same size and registration.\nKeep character scale, orange lobe positions and proportions consistent across all four cells. All artwork whole-character frames, with alpha transparency and ample gutters. No environment, shadows, floor, chair, checkerboard, grid or labels. The key is believable object occlusion: rear view means the body HIDES the document, not a blank face with a front-facing paper pasted on it."
+  },
+  "outputs": [
+    {
+      "path": "apps/desktop/assets/office/claude-carry-rear-v1.png",
+      "selected": "row0 briefcase only",
+      "rejected": "row1 document pose: front-facing page presentation on a rear body; rejected by user"
+    },
+    {
+      "path": "apps/desktop/assets/office/claude-document-rear-v2.png",
+      "selected": "all4 frames: fileFolder occluded by body; only rear edge/spine shown"
+    }
+  ],
+  "neutralCorrection": {
+    "from": "v6 row2col5 actually faces front-left",
+    "to": "v5 row2col4 inspected front-right"
+  },
+  "documentRegistration": {
+    "url": "/assets/office/claude-document-rear-v2.png",
+    "size": [
+      2172,
+      724
+    ],
+    "bodyHeight": 345,
+    "authoredFacing": "back-right",
+    "frames": [
+      {
+        "frame": [
+          86,
+          119,
+          364,
+          459
+        ],
+        "body": [
+          102,
+          134,
+          332,
+          345
+        ],
+        "foot": [
+          268,
+          576
+        ]
+      },
+      {
+        "frame": [
+          630,
+          119,
+          363,
+          452
+        ],
+        "body": [
+          646,
+          134,
+          331,
+          344
+        ],
+        "foot": [
+          811.5,
+          569
+        ]
+      },
+      {
+        "frame": [
+          1173,
+          119,
+          363,
+          459
+        ],
+        "body": [
+          1189,
+          134,
+          331,
+          344
+        ],
+        "foot": [
+          1354.5,
+          576
+        ]
+      },
+      {
+        "frame": [
+          1717,
+          119,
+          361,
+          458
+        ],
+        "body": [
+          1732,
+          134,
+          331,
+          345
+        ],
+        "foot": [
+          1897.5,
+          575
+        ]
+      }
+    ]
+  }
+}
