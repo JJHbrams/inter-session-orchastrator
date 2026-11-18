@@ -4,6 +4,10 @@ import {occludersAt} from './office-scene-occlusion.js';
 import {MEETING_SEAT_FRAMES} from './office-seat-frames.js';
 import {OFFICE_ACTION_ASSETS, OFFICE_ACTION_GEOMETRY} from './office-action-frames.js';
 import {COMPOSITE_DIRECTIONS, OFFICE_COMPOSITE_ASSETS} from './office-composite-frames.js';
+import {createOfficeDevelopmentSprite} from './office-development-sprites.js';
+import {canonicalActor, canonicalAtlasUrls, isCanonicalClaude, isCanonicalMeetingSeat} from './office-production-animation.js';
+import {createOfficePilotObjectLayers} from './office-pilot-object-layers.js';
+import {OFFICE_PILOT_OBJECT_ASSETS} from './office-pilot-object-assets.js';
 
 const poseFor = a => a.state === 'completed' ? 7 : ({reading:3,research:3,coding:4,terminal:5,responding:6,synthesis:6,delegating:6}[a.activity] ?? 0);
 const provider = a => a.provider === 'claude' ? 'claude' : 'codex';
@@ -20,9 +24,9 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
  if (!document || !host) throw Error('createOfficePixiScene requires document and host');
  let snapshot={agents:[]}, online=true, destroyed=false, visible=!document.hidden;
  let presentation={collapsed:false,visible:true,reducedMotion:false};
- let P,app,actors,bg,fg,mask,tableFg,tableMask,doorFg,doorMask,seatAtlas,emptyChair,workAtlas;
+ let P,app,actors,bg,fg,mask,tableFg,tableMask,doorFg,doorMask,seatAtlas,emptyChair,workAtlas,objectMasks;
  let started=false,frame=0,revision=0,appInitialized=false,appDisposed=false,snapshotBeforeReady=false,resizeFrame=0;
- const textures=new Map(),actionAtlases=new Map(),compositeAtlases=new Map(),views=new Map(),records=new Map(),trips=new Map(),retired=new Map();
+ const textures=new Map(),actionAtlases=new Map(),compositeAtlases=new Map(),views=new Map(),records=new Map(),trips=new Map(),retired=new Map(),pilotAtlases=new Map();
  const decorations=[],stationFronts=[],emptyWorkChairs=[];
  const board=host;
  board.classList.add('office-artboard');board.dataset.renderer='pixi';board.dataset.ready='false';
@@ -51,10 +55,10 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
  const detachMask=renderable=>{if(!renderable)return;renderable.mask=null;gone(renderable._occlusionMask);renderable._occlusionMask=null;renderable._occlusionKey=null};
  const clearGhost=r=>{if(r.ghost){detachMask(r.ghost);gone(r.ghost,{children:true})}r.ghost=null;r.ghostSeat=null};
  const ghostAt=(r,point,targetSeat=null)=>{clearGhost(r);if(!r.body||!point)return;const g=new P.Container(),sprite=new P.Sprite(r.body.texture),{w,h}=logical();if(targetSeat){const station=targetSeat.station,assetKey=station?'work-chair-composite':`${provider(r.agent)}-chair-composite`,asset=OFFICE_COMPOSITE_ASSETS[assetKey],column=station?({library:0,development:1,server:2}[station]??0):Math.max(0,directions.indexOf(targetSeat.facing||'front')),row=station?(provider(r.agent)==='claude'?1:3):0,texture=compositeTexture(assetKey,station?r.texture.work:r.texture.seated,column,row),geometry=asset.geometry[row*asset.columns+column],artFoot=geometry.foot; sprite.texture=texture;sprite.anchor?.set?.((artFoot[0]-texture.frame.x)/texture.frame.width,(artFoot[1]-texture.frame.y)/texture.frame.height);const scale=r.size*(station?1.75:1.6)/(asset.size[1]/asset.rows);sprite.scale?.set?.(scale,scale)}else{sprite.anchor?.set?.(r.body.anchor?.x??.5,r.body.anchor?.y??.95);sprite.scale?.set?.(r.body.scale?.x??1,r.body.scale?.y??1)}g.x=point.x*w/100;g.y=point.y*h/100;g.scale?.set?.(r.container.scale?.x??1,r.container.scale?.y??1);g.zIndex=Math.round(point.y*10);g.label=`office-seat-ghost:${r.agent.id}`;add(g,sprite);add(actors,g);maskRenderable(g,point);r.ghost=g;r.ghostSeat={x:point.x,y:point.y}};
- const maskRenderable=(renderable,point)=>{if(!renderable?.setMask||!P)return;const holes=occludersAt(point),{w,h}=logical(),key=`${w}x${h}:${holes.map(o=>o.id).join(',')}`;if(renderable._occlusionKey===key)return;detachMask(renderable);renderable._occlusionKey=key;if(!holes.length)return;const g=new P.Graphics();for(const o of holes)g.poly(o.visual.flatMap(p=>[p.x*w/100,p.y*h/100])).fill({color:0xffffff,alpha:1});renderable._occlusionMask=g;add(actors,g);renderable.setMask({mask:g,inverse:true})};
+ const maskRenderable=(renderable,point)=>{if(!renderable?.setMask||!P)return;const holes=occludersAt(point),{w,h}=logical(),key=`${w}x${h}:${holes.map(o=>o.id).join(',')}`;if(renderable._occlusionKey===key)return;detachMask(renderable);renderable._occlusionKey=key;if(!holes.length)return;if(objectMasks?.has(holes.map(o=>o.id))){void objectMasks.retain(renderable,holes.map(o=>o.id));return}const g=new P.Graphics();for(const o of holes)g.poly(o.visual.flatMap(p=>[p.x*w/100,p.y*h/100])).fill({color:0xffffff,alpha:1});renderable._occlusionMask=g;add(actors,g);renderable.setMask({mask:g,inverse:true})};
  const tex=async a=>{
   const key=provider(a);
-  if(!textures.has(key)){const loading=Promise.all([actionAtlas(`${key}-travel`),compositeAtlas(`${key}-chair-composite`),compositeAtlas('work-chair-composite')]).then(([travel,seated,work])=>({travel,seated,work})).catch(error=>{if(textures.get(key)===loading)textures.delete(key);throw error});textures.set(key,loading)}
+  if(!textures.has(key)){const loading=Promise.all([actionAtlas(`${key}-travel`),compositeAtlas(`${key}-chair-composite`),compositeAtlas('work-chair-composite'),...(key==='claude'?canonicalAtlasUrls().map(url=>P.Assets.load(url).then(base=>{pilotAtlases.set(url,base);return base})):[])]).then(([travel,seated,work])=>({travel,seated,work})).catch(error=>{if(textures.get(key)===loading)textures.delete(key);throw error});textures.set(key,loading)}
   return textures.get(key);
  };
  const compositeAtlas=async key=>{
@@ -97,12 +101,13 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   r.chairSprite=new P.Sprite(seatTexture(4,'front'));r.chairSprite.label=`office-chair:${r.agent.id}`;r.chairSprite.visible=false;r.chairSprite.zIndex=0;
   r.chairFront=new P.Sprite(seatTexture(4,'back'));r.chairFront.label=`office-chair-front:${r.agent.id}`;r.chairFront.visible=false;r.chairFront.zIndex=2;
   r.body=new P.Sprite(actionTexture(`${provider(r.agent)}-travel`,r.texture.travel,0,0));r.body.anchor?.set?.(.5,.85);r.body.width=s;r.body.height=s;r.body.zIndex=1;
+  if(isCanonicalClaude(r.agent)){r.pilot=createOfficeDevelopmentSprite(P,{id:r.agent.id,atlases:Object.fromEntries(pilotAtlases)});r.pilot.root.zIndex=1;add(r.container,r.pilot.root)}
   r.eyes=graphic(g=>{g.rect(-s*.045,-s*.4,s*.075,s*.08).fill({color:0xf49b6a});g.rect(s*.095,-s*.41,s*.075,s*.08).fill({color:0xf49b6a});g.rect(-s*.04,-s*.355,s*.065,s*.015).fill({color:0x302523});g.rect(s*.10,-s*.365,s*.065,s*.015).fill({color:0x302523})});
   r.eyes.visible=false;r.prop=graphic(()=>{});r.prop.visible=false;
   r.crown=graphic(g=>{g.poly([-s*.26,-s*.08,-s*.21,-s*.32,-s*.08,-s*.18,0,-s*.40,s*.09,-s*.18,s*.22,-s*.32,s*.27,-s*.08]).fill({color:0x382818});g.poly([-s*.20,-s*.10,-s*.17,-s*.26,-s*.07,-s*.14,0,-s*.33,s*.07,-s*.14,s*.18,-s*.26,s*.21,-s*.10]).fill({color:0xf6c744});g.rect(-s*.13,-s*.12,s*.06,s*.045).rect(s*.07,-s*.12,s*.06,s*.045).fill({color:0xd9435f});});r.crown.visible=false;r.crown.zIndex=4;
   add(r.container,r.chairSprite);add(r.container,r.body);add(r.container,r.eyes);add(r.container,r.prop);add(r.container,r.crown);add(r.container,r.chairFront);add(actors,r.container);
  };
- const remove=id=>{const r=records.get(id);if(!r)return;trips.delete(id);clearGhost(r);detachMask(r.container);gone(r.container,{children:true});retired.set(id,r.agent.updatedAt||'');r.node.remove();records.delete(id);status()};
+ const remove=id=>{const r=records.get(id);if(!r)return;trips.delete(id);clearGhost(r);r.pilot?.destroy?.();detachMask(r.container);gone(r.container,{children:true});retired.set(id,r.agent.updatedAt||'');r.node.remove();records.delete(id);status()};
  const create=(agent,target,atTarget=false)=>{
   const node=document.createElement('button');node.type='button';node.className='office-agent';node.dataset.agentId=node.dataset.id=agent.id;
   node.onclick=()=>{if(!node.disabled)onSelect?.(selection(node._agent))};
@@ -118,7 +123,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   if(!target||!roomContains(target,0)||(!toSeat&&!canStand(target))||!exit||!enter||!canStand(exit)||!canStand(enter)){r.node.dataset.routeBlocked='true';r.detail.textContent='이동 경로 확인 필요';return false}
   const route=floorPath(exit,enter);
   if(!route.length&&!(exit.x===enter.x&&exit.y===enter.y)){r.node.dataset.routeBlocked='true';r.detail.textContent='이동 경로 확인 필요';return false}
-  r.node.dataset.routeBlocked='false';r.seated=false;clearGhost(r);if(leavingSeat){ghostAt(r,fromSeat);if(r.body)r.body.visible=false}else if(r.body)r.body.visible=true;trips.set(id,{from:exit,target,points:route,index:0,progress:0,removeAfter,exitApproach:exit,enterApproach:enter,mode,phase:leavingSeat?'undocking':'walking',elapsed:0,toSeat});return true;
+  r.node.dataset.routeBlocked='false';r.seated=false;clearGhost(r);const canonicalLeave=isCanonicalClaude(r.agent)&&(isCanonicalMeetingSeat(fromSeat)||fromSeat?.station==='development'&&!fromSeat.secondary);const canonicalEnter=isCanonicalClaude(r.agent)&&(isCanonicalMeetingSeat(toSeat)||toSeat?.station==='development'&&!toSeat.secondary);if(leavingSeat&&!canonicalLeave){ghostAt(r,fromSeat);if(r.body)r.body.visible=false}else if(r.body)r.body.visible=true;trips.set(id,{from:exit,target,points:route,index:0,progress:0,removeAfter,exitApproach:exit,enterApproach:enter,mode,phase:canonicalLeave?(fromSeat.station==='development'?'canonicalDevelopmentRise':'canonicalMeetingRise'):leavingSeat?'undocking':'walking',elapsed:0,toSeat,canonicalEnter});return true;
  };
  const setAction=r=>{
   const at=foot(r);
@@ -156,6 +161,20 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   if(!r.body)return;
   const a=r.node.dataset.action,p=r.phase,s=r.size,isClaude=provider(r.agent)==='claude';
   const inTransit=['walking','entering','exiting'].includes(a),atStation=r.seated&&r.displayStation,atMeeting=r.seated&&r.displaySeat,standingStation=!!r.station&&r.station.seat===false;
+  const canonicalMeeting=atMeeting&&isCanonicalMeetingSeat(r.displaySeat);
+  const canonicalFloor=atStation&&['library','server'].includes(r.displayStation?.station);
+  const canonicalDevelopment=atStation&&r.displayStation?.station==='development'&&!r.displayStation.secondary;
+  if(isClaude&&r.pilot&&(inTransit||canonicalMeeting||canonicalFloor||canonicalDevelopment||standingStation)){
+   const actor=canonicalActor(r,trips.get(r.agent.id),frame*33);
+   r.pilot.update(actor,frame*33);r.pilot.root.visible=true;r.body.visible=false;r.chairSprite.visible=false;r.chairFront.visible=false;r.eyes.visible=false;r.prop.visible=false;
+   const bounds=r.pilot.root._bodyBounds||{},scale=Math.abs(r.pilot.root.children?.[0]?.scale?.x||1),containerScale=Math.abs(r.container.scale?.x??1),containerScaleY=Math.abs(r.container.scale?.y??1);
+   const headWidth=(bounds.width||0)*scale*containerScale,headHeight=(bounds.height||0)*scale*containerScaleY;
+   r.crown.visible=!!(r.agent.kind==='session'&&!r.agent.parentId&&r.agent.role==='chair'&&canonicalMeeting);r.crown.x=0;r.crown.y=-headHeight*.45;
+   r.node.dataset.spriteAsset=`canonical:${r.pilot.root._sourceURL||'claude'}`;r.node.dataset.animationEngine='canonical';r.node.dataset.canonical='true';r.node.dataset.bitmapFacing=r.pilot.root._bitmapFacing||'';r.node.dataset.animationPhase=actor.phase;r.node.dataset.anchorMode=r.pilot.root._pick?.anchorMode||'floor';r.node.dataset.transitionClip=r.pilot.root._pick?.clip||'';r.node.dataset.sourceUrl=r.pilot.root._sourceURL||'';r.node.dataset.frameIndex=String(r.pilot.root._pick?.actualIndex??0);r.node.dataset.visualTask=actor.visualTask||'';r.node.dataset.helperStage=actor.helperStage||'';
+   r.node.dataset.headLeft=String(r.container.x-headWidth/2);r.node.dataset.headTop=String(r.container.y-headHeight);r.node.dataset.headWidth=String(headWidth);r.node.dataset.headHeight=String(headHeight);r.node.dataset.actualHeadWidth=String(headWidth);r.node.dataset.actualHeadHeight=String(headHeight);r.node.dataset.registeredHeadWidth=String(headWidth);r.node.dataset.registeredHeadHeight=String(headHeight);r.node.dataset.registeredHeadY=String(-headHeight);r.node.dataset.bodyScaleX=String(scale*containerScale);r.node.dataset.bodyScaleY=String(scale*containerScaleY);r.node.dataset.pose=String(r.pilot.root._pick?.actualIndex??0);r.node.dataset.spriteVisible='true';r.node.dataset.crown=String(r.crown.visible);return;
+  }
+  if(r.pilot)r.pilot.root.visible=false;
+  r.node.dataset.animationEngine='legacy';r.node.dataset.canonical='false';r.node.dataset.animationPhase=trips.get(r.agent.id)?.phase||'legacy';r.node.dataset.anchorMode='floor';r.node.dataset.sourceUrl='';r.node.dataset.frameIndex=String(r.pose||0);r.node.dataset.visualTask=r.agent.activity||'';r.node.dataset.helperStage='';
   const direction=Math.max(0,directions.indexOf(r.node.dataset.facing||'front'));
   if(atStation||atMeeting){animateComposite(r,atMeeting,atStation);return}
   let bodyY=0,key,col,row;
@@ -215,6 +234,8 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   const ms=Math.min(64,Math.max(0,d?.deltaMS??d??16));app.canvas.dataset.frame=String(++frame);
   for(const[id,t]of trips){
    const r=records.get(id);if(!r){trips.delete(id);continue}
+   if(t.phase==='canonicalMeetingRise'||t.phase==='canonicalDevelopmentRise'){t.elapsed+=ms;if(t.elapsed<450)continue;setFoot(r,t.exitApproach);t.phase='walking';t.elapsed=0;refreshChairs(meetingLayout(snapshot.agents||[]),snapshot.agents||[]);continue}
+   if(t.phase==='canonicalMeetingDock'||t.phase==='canonicalDevelopmentDock'){t.elapsed+=ms;if(t.elapsed<630)continue;setFoot(r,t.target);trips.delete(id);if(t.removeAfter)remove(id);refreshChairs(meetingLayout(snapshot.agents||[]),snapshot.agents||[]);continue}
    if(t.phase==='undocking'){t.elapsed+=ms;if(r.ghost)r.ghost.alpha=Math.max(0,1-t.elapsed/220);r.body.visible=true;r.container.alpha=Math.min(1,t.elapsed/220);setFoot(r,t.exitApproach);if(t.elapsed<220)continue;t.phase='walking';clearGhost(r);refreshChairs(meetingLayout(snapshot.agents||[]),snapshot.agents||[]);continue}
    if(t.phase==='docking'){t.elapsed+=ms;if(r.ghost)r.ghost.alpha=Math.min(1,t.elapsed/220);r.container.alpha=Math.max(0,1-t.elapsed/220);if(t.elapsed<220)continue;clearGhost(r);r.body.visible=true;r.container.alpha=1;setFoot(r,t.target);trips.delete(id);if(t.removeAfter)remove(id);refreshChairs(meetingLayout(snapshot.agents||[]),snapshot.agents||[]);continue}
    let rest=30*ms/1000;
@@ -223,7 +244,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
     setFoot(r,{x:t.from.x+(end.x-t.from.x)*t.progress,y:t.from.y+(end.y-t.from.y)*t.progress,zone:t.target.zone});rest-=step;
     if(t.progress>=1){setFoot(r,{...end,zone:t.target.zone});t.from=end;t.index++;t.progress=0}
    }
-   if(t.index===t.points.length){if(t.toSeat){ghostAt(r,t.target,t.toSeat);r.ghost.alpha=0;r.body.visible=true;t.phase='docking';t.elapsed=0;refreshChairs(meetingLayout(snapshot.agents||[]),snapshot.agents||[])}else{trips.delete(id);if(t.removeAfter)remove(id)}}
+   if(t.index===t.points.length){if(t.toSeat){if(t.canonicalEnter){t.phase=t.toSeat.station==='development'?'canonicalDevelopmentDock':'canonicalMeetingDock';t.elapsed=0}else{ghostAt(r,t.target,t.toSeat);r.ghost.alpha=0;r.body.visible=true;t.phase='docking';t.elapsed=0}refreshChairs(meetingLayout(snapshot.agents||[]),snapshot.agents||[])}else{trips.delete(id);if(t.removeAfter)remove(id)}}
   }
   for(const r of records.values()){if(!r.container||!r.body)continue;r.phase=(r.phase+ms/1000)%100;setAction(r);animate(r);r.node.dataset.spriteVisible=String(r.body.visible!==false);const trip=trips.get(r.agent.id);if(trip?.phase==='undocking'||trip?.phase==='docking'){const alpha=Math.max(0,Math.min(1,trip.elapsed/220));r.container.alpha=trip.phase==='undocking'?alpha:1-alpha;r.node.style.opacity=String(r.container.alpha);r.node.dataset.visibleAlpha=String(r.container.alpha.toFixed(3))}else r.node.dataset.visibleAlpha=String((r.container.alpha??1).toFixed(3))}
  };
@@ -305,6 +326,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   workAtlas=await compositeAtlas('work-chair-composite');if(destroyed)return;
   bg=new P.Sprite(base);bg.width=app.screen.width;bg.height=app.screen.height;add(app.stage,bg);
   actors=new P.Container();actors.sortableChildren=true;add(app.stage,actors);
+  if(P.RenderTexture?.create)objectMasks=createOfficePilotObjectLayers({P,renderer:app.renderer,assets:OFFICE_PILOT_OBJECT_ASSETS,load:url=>P.Assets.load(url),logical});
   doorFg=new P.Sprite(base);doorFg.width=app.screen.width;doorFg.height=app.screen.height;doorMask=new P.Graphics();doorFg.mask=doorMask;doorFg.zIndex=901;doorMask.zIndex=901;add(actors,doorMask);add(actors,doorFg);drawMasks(app.screen.width,app.screen.height);
   emptyChair=new P.Sprite(seatTexture(4,CHAIR_SEAT.facing));emptyChair.label='meeting-chair-empty';add(actors,emptyChair);
   for(const seat of[{x:61.8,y:67,facing:'left'},{x:49,y:87,facing:'back'},{x:62,y:82,facing:'back'}])addDecoration(seat)
@@ -322,6 +344,6 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
    if(presentation.reducedMotion){const pending=[...trips];trips.clear();for(const[id,t]of pending){const r=records.get(id);if(!r)continue;clearGhost(r);if(r.body)r.body.visible=true;if(r.container)r.container.alpha=1;r.node.style.opacity='1';if(t.removeAfter){remove(id);continue}if(t.target&&roomContains(t.target,0)&&(t.toSeat||canStand(t.target))){setFoot(r,t.target)}else r.node.dataset.routeBlocked='true';setAction(r);animate(r)}refreshChairs(meetingLayout(snapshot.agents||[]),snapshot.agents||[])}
    sync();if(appInitialized)app.render?.();status();
   },
-  destroy(){destroyed=true;revision++;document.removeEventListener('visibilitychange',visibility);board._pixiResizeObserver?.disconnect?.();if(resizeFrame)document.defaultView?.cancelAnimationFrame?.(resizeFrame);resizeFrame=0;for(const id of[...records.keys()])remove(id);for(const sprite of[emptyChair,...decorations.map(d=>d.sprite),...emptyWorkChairs.map(c=>c.sprite)])detachMask(sprite);app?.ticker?.remove?.(tick);disposeApp();for(const view of views.values())gone(view);views.clear();textures.clear();actionAtlases.clear();board.replaceChildren()}
+  destroy(){destroyed=true;revision++;document.removeEventListener('visibilitychange',visibility);board._pixiResizeObserver?.disconnect?.();if(resizeFrame)document.defaultView?.cancelAnimationFrame?.(resizeFrame);resizeFrame=0;for(const id of[...records.keys()])remove(id);for(const sprite of[emptyChair,...decorations.map(d=>d.sprite),...emptyWorkChairs.map(c=>c.sprite)])detachMask(sprite);objectMasks?.destroy();app?.ticker?.remove?.(tick);disposeApp();for(const view of views.values())gone(view);views.clear();textures.clear();actionAtlases.clear();board.replaceChildren()}
  };
 }
