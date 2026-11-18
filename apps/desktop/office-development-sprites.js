@@ -47,7 +47,7 @@ export const pilotSpriteChoice=(actor,time=0)=>{
  if(phase==='seated'&&actor.seat==='development')return seatPick('typing',0,'development');
  if(phase==='working'&&actor.workSeated===false){const task=actor.visualTask||actor.activity;if(['research','reading'].includes(task))return classic(0,3);if(task==='terminal')return classic(1,1);if(task==='coding')return classic(1,0);return neutralFor(facing);}
  if(phase==='working'&&actor.seat==='development')return seatPick('typing',Math.floor(time/180)%clipFrames('typing'),'development');
- if(phase==='seated'&&actor.seat==='meeting')return meetingVariant(actor,seatPick('meetingRise',actor.observedState==='running'&&time%4400>=4160?1:0,'meeting'));
+ if(phase==='seated'&&actor.seat==='meeting')return meetingVariant(actor,seatPick('meetingRise',actor.talking?(Math.floor(time/600)%2):(actor.idleAnimation||actor.observedState==='running')&&time%4400>=4160?1:0,'meeting'));
  if(phase==='entering'&&actor.kind==='subagent'&&actor.entryProp)return travelPick(actor,travelFrame(actor),actor.entryProp);
  if(phase==='taskMoving'&&actor.kind==='subagent'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return travelPick(actor,travelFrame(actor),'fileFolder');
  if(phase==='approachingSeat'||phase==='leavingSeat'){
