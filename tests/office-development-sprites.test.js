@@ -20,8 +20,10 @@ test('floor movement uses only canonical front/back walks and correct back-left 
 });
 
 test('helper semantic poses reserve entry props and do not turn coding into a book',()=>{
- assert.equal(pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'briefcase'}).asset,'claude-travel');
- assert.equal(pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'fileFolder'}).prop,'fileFolder');
+ const bag=pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'briefcase',facing:'back-left',walkDistance:8});
+ assert.equal(bag.asset,'claude-travel');assert.deepEqual([bag.row,bag.column],[1,2]);
+ const file=pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'fileFolder',walkDistance:8});
+ assert.deepEqual([file.row,file.column,file.prop],[2,2,'fileFolder']);
  const coding=pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'coding'});
  assert.deepEqual([coding.row,coding.column],[1,0]);
  const research=pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'});
@@ -98,6 +100,10 @@ test('task movement uses a walk while books are limited to collecting task work'
  assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'}).column],[0,3]);
  assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'terminal'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'terminal'}).column],[1,1]);
  assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'coding'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'coding'}).column],[1,0]);
+ const delivery=pilotSpriteChoice({kind:'subagent',phase:'taskMoving',visualTask:'research',helperStage:'delivering',walkDistance:11});
+ assert.deepEqual([delivery.asset,delivery.row,delivery.column,delivery.prop],['claude-travel',2,3,'fileFolder']);
+ const stationaryDelivery=pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'delivering'});
+ assert.deepEqual([stationaryDelivery.asset,stationaryDelivery.row,stationaryDelivery.column],['claude-travel',2,0]);
 });
 
 test('canonical sources include bridges, front walk, classic helper and entry atlas',()=>{
