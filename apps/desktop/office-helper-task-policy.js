@@ -1,5 +1,5 @@
-const researchActivities=new Set(['reading','research','search','doc']);
-const serverActivities=new Set(['server','terminal','tool']);
+const researchActivities=new Set(['reading','research','search','doc','docs','file-read']);
+const serverActivities=new Set(['server','terminal','shell','exec','run_command','build','test']);
 const codingActivities=new Set(['coding','edit','debug']);
 
 const activityOf=agent=>String(agent?.activity||'').trim().toLowerCase();
