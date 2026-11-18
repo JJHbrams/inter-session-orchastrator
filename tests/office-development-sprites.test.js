@@ -1,66 +1,83 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pilotSpriteChoice,createOfficeDevelopmentSprite} from '../apps/desktop/office-development-sprites.js';
+import {pilotSpriteChoice,createOfficeDevelopmentSprite,pilotTransitionUrls} from '../apps/desktop/office-development-sprites.js';
 
-test('whole-character asset selection honors seats and development direction',()=>{
- assert.deepEqual(pilotSpriteChoice({seat:'meeting',seatMix:1,facing:'back-left',phase:'seated'}),{kind:'composite',asset:'claude-chair-composite',row:0,column:5});
- assert.deepEqual(pilotSpriteChoice({seat:'development',seatMix:1,phase:'working',kind:'session'}),{kind:'transition',clip:'typing',index:0});
- assert.equal(pilotSpriteChoice({phase:'walking',walkDistance:8}).kind,'sprites');
+test('interaction picks state their fixed chair ownership and shared endpoints stay on the floor',()=>{
+ assert.deepEqual(pilotSpriteChoice({phase:'seated',seat:'meeting',seatMix:1,facing:'back-left'}),{kind:'transition',clip:'meetingRise',index:0,reverse:false,mirror:false,anchorMode:'meeting',chairSeat:'meeting'});
+ for(const actor of [{phase:'standing',seat:'meeting',phaseProgress:.99},{phase:'sitting',seat:'meeting',phaseProgress:0}])assert.deepEqual(pilotSpriteChoice(actor),{kind:'transition',clip:'neutralBackRight',index:0,reverse:false,mirror:true,anchorMode:'floor',chairSeat:null});
+ for(const actor of [{phase:'standing',seat:'development',phaseProgress:.99},{phase:'sitting',seat:'development',phaseProgress:0}])assert.deepEqual(pilotSpriteChoice(actor),{kind:'transition',clip:'neutralBackRight',index:0,reverse:false,mirror:false,anchorMode:'floor',chairSeat:null});
+ assert.deepEqual(pilotSpriteChoice({phase:'working',seat:'development',observedState:'running'},0),{kind:'transition',clip:'typing',index:0,reverse:false,mirror:false,anchorMode:'development',chairSeat:'development'});
 });
 
-test('unknown and local stationary states do not select a walking frame',()=>{
- assert.equal(pilotSpriteChoice({phase:'hold'}).row,0);
- assert.deepEqual(pilotSpriteChoice({phase:'hold',observedState:'unknown',seat:'meeting',seatMix:1,facing:'back-left'}),{kind:'composite',asset:'claude-chair-composite',row:0,column:5});
- assert.equal(pilotSpriteChoice({phase:'localWork',zone:'development'}).row,0);
+test('floor movement uses only canonical front/back walks and correct back-left mirroring',()=>{
+ const front=pilotSpriteChoice({phase:'walking',facing:'front-right',walkDistance:8});
+ assert.equal(front.clip,'frontWalk');assert.equal(front.anchorMode,'floor');assert.equal(front.chairSeat,null);
+ const rear=pilotSpriteChoice({phase:'walking',facing:'back-left',walkDistance:8});
+ assert.equal(rear.clip,'backWalk');assert.equal(rear.mirror,true);
+ const approach=pilotSpriteChoice({phase:'approachingSeat',phaseProgress:.5,facing:'back-right'});
+ assert.equal(approach.clip,'backWalk');assert.ok([1,2].includes(approach.index));assert.equal(approach.chairSeat,null);
+ assert.equal(pilotSpriteChoice({phase:'leavingSeat',phaseProgress:.5,facing:'back-right'}).reverse,true);
 });
 
-test('transition direction follows the approved seat contract',()=>{
- assert.deepEqual(pilotSpriteChoice({phase:'standing',seat:'meeting',phaseProgress:0}),{kind:'transition',clip:'meetingRise',reverse:false,index:0});
- assert.deepEqual(pilotSpriteChoice({phase:'sitting',seat:'meeting',phaseProgress:.99}),{kind:'transition',clip:'meetingRise',reverse:true,index:5});
- assert.deepEqual(pilotSpriteChoice({phase:'standing',seat:'development',phaseProgress:0}),{kind:'transition',clip:'developmentSit',reverse:true,index:0});
- assert.deepEqual(pilotSpriteChoice({phase:'sitting',seat:'development',phaseProgress:.99}),{kind:'transition',clip:'developmentSit',reverse:false,index:5});
+test('helper semantic poses reserve entry props and do not turn coding into a book',()=>{
+ assert.equal(pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'briefcase'}).asset,'claude-travel');
+ assert.equal(pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'fileFolder'}).prop,'fileFolder');
+ const coding=pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'coding'});
+ assert.deepEqual([coding.row,coding.column],[1,0]);
+ const research=pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'research',helperStage:'collecting'});
+ assert.deepEqual([research.row,research.column],[0,3]);
 });
 
-// Exercise the actual sprite player without Graphics support: characters must
-// remain one whole bitmap, including every transition's chair and limbs.
-function spriteRuntime() {
+function spriteRuntime(){
  const views=[];
- class Container { constructor(){this.children=[]} addChild(child){this.children.push(child)} destroy(){this.destroyed=true} }
- class Texture { static EMPTY={empty:true}; constructor(options){Object.assign(this,options);views.push(this)} destroy(){this.destroyed=true} }
- class Sprite { constructor(texture){this.texture=texture;this.anchor={set:(x,y)=>this.origin={x,y}};this.scale={set:(x,y)=>this.sizeScale={x,y}}} }
- class Rectangle { constructor(x,y,width,height){Object.assign(this,{x,y,width,height})} }
- const atlas={source:{shared:true}},atlases=new Proxy({}, {get:()=>atlas});
- return {P:{Container,Texture,Sprite,Rectangle},atlases,views,atlas};
+ class Container {constructor(){this.children=[]}addChild(child){this.children.push(child)}destroy(){this.destroyed=true}}
+ class Texture {static EMPTY={empty:true};constructor(options){Object.assign(this,options);views.push(this)}destroy(){this.destroyed=true}}
+ class Sprite {constructor(texture){this.texture=texture;this.anchor={set:(x,y)=>this.origin={x,y}};this.scale={set:(x,y)=>this.sizeScale={x,y}}}}
+ class Rectangle {constructor(x,y,width,height){Object.assign(this,{x,y,width,height})}}
+ const atlas={source:{shared:true}},atlases=new Proxy({}, {get:()=>atlas});return {P:{Container,Texture,Sprite,Rectangle},atlases,views};
 }
 
-test('the actual transition player registers the whole sprite at the source body scale',()=>{
+test('player registers clip nominal body height, keeps texture cache bounded, and records actual pick',()=>{
  const env=spriteRuntime(),player=createOfficeDevelopmentSprite(env.P,{id:'parent',atlases:env.atlases});
- player.update({phase:'sitting',seat:'development',seatMix:.5,phaseProgress:.4,observedState:'running'},120);
- assert.equal(player.root.children.length,1);
- assert.equal(player.root.children[0].sizeScale.y,52/144);
- assert.equal(player.root._bodyBounds.index,2);
- assert.equal(player.root._sourceURL,'/assets/office/claude-pilot-docking-v4.png');
- assert.ok(Number.isFinite(player.root.children[0].origin.x));
- player.update({phase:'standing',seat:'development',phaseProgress:0,observedState:'running'},180);
- assert.equal(player.root._bodyBounds.index,5);
- player.destroy();
- assert.ok(env.views.every(view=>view.destroyed));
- assert.equal(env.atlas.source.shared,true);
+ const actor={phase:'working',seat:'development',seatMix:1,observedState:'running',facing:'back-right'};
+ for(let n=0;n<120;n++)player.update(actor,n*180);
+ assert.equal(player.root.children[0].sizeScale.y,52/130);
+ assert.equal(env.views.length,4);
+ assert.equal(player.root._sourceURL,'/assets/office/claude-canonical-bridge-v6.png');
+ assert.equal(player.root._pick.chairSeat,'development');
+ assert.equal(player.root._bodyBounds.registeredHeight,52);
+ player.destroy();assert.ok(env.views.every(view=>view.destroyed));
 });
 
-test('typing reuses four raster views and finishing or unknown retains the actual frame',()=>{
+test('freeze preserves an already rendered whole bitmap while first unknown chooses a neutral bitmap',()=>{
  const env=spriteRuntime(),player=createOfficeDevelopmentSprite(env.P,{id:'parent',atlases:env.atlases});
- const actor={phase:'working',seat:'development',seatMix:1,observedState:'running'};
- for(let n=0;n<120;n++)player.update(actor,n*180);
- assert.equal(env.views.length,4);
+ player.update({phase:'working',seat:'development',seatMix:1,observedState:'running'},180);
  const rendered=player.root.children[0].texture;
- player.update({...actor,phase:'finishing',observedState:'completed'},40_000);
+ player.update({phase:'finishing',seat:'development',observedState:'completed'},40000);
  assert.equal(player.root.children[0].texture,rendered);
- player.update({...actor,phase:'hold',observedState:'unknown'},60_000);
- assert.equal(player.root.children[0].texture,rendered);
- const firstUnknown=createOfficeDevelopmentSprite(env.P,{id:'unknown',atlases:env.atlases});
- firstUnknown.update({phase:'hold',observedState:'unknown',seat:'meeting',seatMix:1,facing:'back-left'},0);
- assert.notEqual(firstUnknown.root.children[0].texture,env.P.Texture.EMPTY);
- assert.equal(firstUnknown.root.children.length,1);
- firstUnknown.destroy();player.destroy();
+ const unknown=createOfficeDevelopmentSprite(env.P,{id:'unknown',atlases:env.atlases});
+ unknown.update({phase:'hold',observedState:'unknown',facing:'back-right'},0);
+ assert.notEqual(unknown.root.children[0].texture,env.P.Texture.EMPTY);
+ unknown.destroy();player.destroy();
+});
+
+test('all three interaction handoffs render the actual shared neutral frame and walks restart on frame zero',()=>{
+ const env=spriteRuntime(),player=createOfficeDevelopmentSprite(env.P,{id:'parent',atlases:env.atlases});
+ for(const actor of [
+  {phase:'standing',seat:'meeting',phaseProgress:.99,facing:'back-left'},
+  {phase:'sitting',seat:'meeting',phaseProgress:0,facing:'back-left'},
+  {phase:'standing',seat:'development',phaseProgress:.99,facing:'back-right'},
+  {phase:'sitting',seat:'development',phaseProgress:0,facing:'back-right'}
+ ]){player.update(actor,0);assert.equal(player.root._pick.clip,'neutralBackRight');assert.equal(player.root._bodyBounds.index,0);assert.equal(player.root._sourceURL,'/assets/office/claude-canonical-bridge-v6.png')}
+ player.update({phase:'walking',facing:'back-right',walkDistance:91},0);
+ assert.equal(player.root._bodyBounds.index,0);
+ player.destroy();
+});
+
+test('canonical sources include bridges, front walk, classic helper and entry atlas',()=>{
+ const urls=pilotTransitionUrls();
+ assert.ok(urls.includes('/assets/office/claude-canonical-bridge-v6.png'));
+ assert.ok(urls.includes('/assets/office/claude-canonical-front-v5.png'));
+ assert.ok(urls.includes('/assets/office/claude-sprites.png'));
+ assert.ok(urls.includes('/assets/office/claude-travel.png'));
 });
