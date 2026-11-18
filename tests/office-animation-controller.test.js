@@ -26,3 +26,17 @@ test('visibility and connection pause time and a fresh snapshot resumes hold',()
 test('interrupted rise preserves both body position and seat mix',()=>{const c=createOfficeAnimationController();c.setSnapshot({roomId:'r',agents:[parent()]});c.setSnapshot({roomId:'r',agents:[parent('running','development')]});c.tick(225);const rising=current(c,'pilot-parent');c.setSnapshot({roomId:'r',agents:[parent('unknown','development')]});const held=current(c,'pilot-parent');assert.equal(held.phase,'hold');assert.deepEqual(held.position,rising.position);assert.equal(held.seatMix,rising.seatMix);c.setSnapshot({roomId:'r',agents:[parent('running','development')]});c.tick(50);assert.notEqual(current(c,'pilot-parent').phase,'hold');});
 test('same development seat resumes work without a stand and reduced motion freezes then resumes',()=>{const c=createOfficeAnimationController();c.setSnapshot({roomId:'r',agents:[parent('running','development'),helper()]});run(c);c.setSnapshot({roomId:'r',agents:[parent('unknown','development'),helper('unknown')]});c.tick(1);c.setSnapshot({roomId:'r',agents:[parent('running','development'),helper()]});c.tick(1);assert.equal(current(c,'pilot-parent').phase,'working');assert.equal(current(c,'pilot-parent').facing,'back-right');c.setPresentation({reducedMotion:true});c.setSnapshot({roomId:'r',agents:[parent('running','development'),helper()]});const before=structuredClone(c.getState());for(let i=0;i<100;i++)c.tick(50);assert.deepEqual(c.getState().actors,before.actors);assert.equal(c.getState().time,before.time);c.setPresentation({reducedMotion:false});assert.equal(current(c,'pilot-parent').phase,'working');assert.equal(current(c,'pilot-parent').facing,'back-right');});
 test('static chair is excluded and a missing parent withdraws before exiting through the door',()=>{const c=createOfficeAnimationController(),chair={id:'chair',kind:'session',role:'chair',state:'idle',activity:'none',zone:'table'};c.setSnapshot({roomId:'r',agents:[chair,parent('running','development')]});assert.equal(current(c,'chair'),undefined);run(c);c.setSnapshot({roomId:'r',agents:[]});assert.equal(current(c,'pilot-parent').phase,'standing');assert.equal(current(c,'pilot-parent').interactionSeat,'development');run(c,9000);assert.equal(current(c,'pilot-parent'),undefined);});
+
+test('arrival alignment visibly holds the target direction before the phase changes',()=>{
+ const c=createOfficeAnimationController();c.setSnapshot({roomId:'r',agents:[parent()]});c.setSnapshot({roomId:'r',agents:[parent('running','development')]});
+ for(let t=0;t<10000&&current(c,'pilot-parent').phase!=='aligning';t+=10)c.tick(10);
+ c.tick(160);let a=current(c,'pilot-parent');assert.equal(a.phase,'aligning');assert.equal(a.facing,'back-right');
+ run(c);c.setSnapshot({roomId:'r',agents:[parent('completed','table')]});
+ for(let t=0;t<10000&&current(c,'pilot-parent').phase!=='aligning';t+=10)c.tick(10);
+ c.tick(160);a=current(c,'pilot-parent');assert.equal(a.phase,'aligning');assert.equal(a.facing,'back-left');
+});
+
+test('a neutral helper completed at the doorway retires without inventing an empty route',()=>{
+ const c=createOfficeAnimationController(),h={...helper(),activity:undefined,zone:undefined};c.setSnapshot({roomId:'r',agents:[h]});
+ assert.deepEqual(current(c,h.id).position,DEVELOPMENT_PILOT_LAYOUT.door);c.setSnapshot({roomId:'r',agents:[{...h,state:'completed'}]});run(c,600);assert.equal(current(c,h.id),undefined);
+});

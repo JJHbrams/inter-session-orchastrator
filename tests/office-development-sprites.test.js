@@ -96,7 +96,7 @@ test('chair transition reverse is applied to the rendered frame in every directi
 
 test('task movement uses a walk while books are limited to collecting task work',()=>{
  assert.equal(pilotSpriteChoice({kind:'subagent',phase:'taskMoving',visualTask:'research',facing:'back-right'}).clip,'backWalk');
- assert.equal(pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'research',helperStage:'collecting',facing:'back-right'}).clip,'neutralBack');
+ assert.equal(pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'research',helperStage:'collecting',facing:'back-right'}).clip,'neutralBackRight');
  assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'}).column],[0,3]);
  assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'terminal'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'terminal'}).column],[1,1]);
  assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'coding'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'coding'}).column],[1,0]);
@@ -112,4 +112,32 @@ test('canonical sources include bridges, front walk, classic helper and entry at
  assert.ok(urls.includes('/assets/office/claude-canonical-front-v5.png'));
  assert.ok(urls.includes('/assets/office/claude-sprites.png'));
  assert.ok(urls.includes('/assets/office/claude-travel.png'));
+});
+
+test('switching clips on one atlas selects the actual raster rectangle, not a same-index cached clip',()=>{
+ const env=spriteRuntime(),player=createOfficeDevelopmentSprite(env.P,{id:'handoff',atlases:env.atlases});
+ const states=[
+  [{phase:'seated',seat:'meeting'},[32,89,164,217]],
+  [{phase:'standing',seat:'meeting',phaseProgress:.99},[867,700,144,177]],
+  [{phase:'walking',facing:'back-right',walkDistance:0},[37,699,139,179]],
+  [{phase:'sitting',seat:'development',phaseProgress:0},[867,700,144,177]],
+  [{phase:'sitting',seat:'development',phaseProgress:.2},[221,428,189,166]],
+  [{phase:'working',seat:'development'},[17,985,167,210]]
+ ];
+ for(const [actor,rect]of states){player.update(actor,0);const f=player.root.children[0].texture.frame;assert.deepEqual([f.x,f.y,f.width,f.height],rect,JSON.stringify(actor))}
+ player.destroy();
+});
+
+
+test('both diagonal rear headings use the same canonical neutral with the correct mirroring',()=>{
+ for(const facing of ['back-left','back-right']){const p=pilotSpriteChoice({phase:'aligning',facing});assert.equal(p.clip,'neutralBackRight');assert.equal(p.mirror,facing==='back-left')}
+});
+
+test('a reduced-motion development seat keeps the complete seated work raster',()=>{
+ const env=spriteRuntime(),player=createOfficeDevelopmentSprite(env.P,{atlases:env.atlases});player.update({phase:'seated',seat:'development',facing:'back-right'},0);
+ assert.equal(player.root._pick.chairSeat,'development');assert.equal(player.root._pick.anchorMode,'development');const f=player.root.children[0].texture.frame;assert.deepEqual([f.x,f.y,f.width,f.height],[17,985,167,210]);player.destroy();
+});
+
+test('the authored left profile is mirrored only for a right-facing turn',()=>{
+ assert.equal(pilotSpriteChoice({phase:'aligning',facing:'left'}).mirror,false);assert.equal(pilotSpriteChoice({phase:'aligning',facing:'right'}).mirror,true);
 });

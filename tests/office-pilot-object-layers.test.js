@@ -20,3 +20,11 @@ test('transparent object source mask is cached by viewport and selected object u
 test('an unknown selected cutout never falls back to a polygon or fake opaque mask',async()=>{const f=pixi(),layers=createOfficePilotObjectLayers({P:f.P,renderer:f.renderer,assets,load:async()=>({source:{}}),logical:()=>({w:100,h:50})}),display={setMask(){throw Error('must not mask')}};assert.equal(layers.has(['whiteboard','missing']),false);assert.equal(await layers.retain(display,['whiteboard','missing']),null);assert.equal(f.renders.length,0)});
 
 test('destroy releases only generated render textures',async()=>{const f=pixi(),layers=createOfficePilotObjectLayers({P:f.P,renderer:f.renderer,assets,load:async()=>({source:{shared:true}}),logical:()=>({w:100,h:50})}),display={setMask(){}};await layers.retain(display,['whiteboard']);const generated=f.renders[0].target;layers.destroy();assert.equal(generated.destroyed,true)});
+
+test('an actor destroyed during an atlas load never receives a late mask',async()=>{
+ const f=pixi();let resolveLoad;
+ const layers=createOfficePilotObjectLayers({P:f.P,renderer:f.renderer,assets,load:()=>new Promise(resolve=>{resolveLoad=resolve}),logical:()=>({w:100,h:50})});
+ let attached=0;const display={setMask(){attached++}};
+ const pending=layers.retain(display,['whiteboard']);display.destroyed=true;resolveLoad({source:{}});
+ assert.equal(await pending,null);assert.equal(attached,0);layers.destroy();
+});

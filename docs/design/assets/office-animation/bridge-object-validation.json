@@ -1,0 +1,232 @@
+{
+  "validatedAt": "2026-11-18T07:31:59.623Z",
+  "branch": "feat/pilot-bridge-objects-20261118",
+  "scope": "isolated Claude parent and helper animation pilot; no installed runtime or real provider changes",
+  "unitAndRegression": {
+    "passed": 95,
+    "failed": 0
+  },
+  "actualRender": {
+    "nativeAdjacentPairs": 33,
+    "errors": [],
+    "actualTextureRectangleMismatches": 0,
+    "unsafeFloorSamples": 0,
+    "unsupportedBookPoses": 0,
+    "modes": [
+      {
+        "mode": "coding",
+        "ok": true,
+        "samples": 2350,
+        "entryPropSamples": 337,
+        "roundTrip": false
+      },
+      {
+        "mode": "research",
+        "ok": true,
+        "samples": 2855,
+        "entryPropSamples": 413,
+        "roundTrip": true
+      },
+      {
+        "mode": "terminal",
+        "ok": true,
+        "samples": 2509,
+        "entryPropSamples": 414,
+        "roundTrip": true
+      },
+      {
+        "mode": "neutral",
+        "ok": true,
+        "samples": 1584,
+        "entryPropSamples": 0,
+        "roundTrip": false
+      }
+    ]
+  },
+  "alpha": {
+    "ok": true,
+    "checks": {
+      "baselineOpaque": true,
+      "boardHidden": true,
+      "legGapVisible": true,
+      "outsideVisible": true,
+      "greenSofaHidden": true
+    },
+    "sourceSamples": {
+      "boardOpaque": {
+        "x": 240,
+        "y": 117,
+        "rgba": [
+          253,
+          251,
+          251,
+          252
+        ]
+      },
+      "boardGap": {
+        "x": 249,
+        "y": 279,
+        "rgba": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "sofaOpaque": {
+        "x": 584,
+        "y": 588,
+        "rgba": [
+          98,
+          119,
+          82,
+          252
+        ]
+      }
+    },
+    "maskedBoard": {
+      "board": [
+        0,
+        0,
+        0,
+        2
+      ],
+      "gap": [
+        255,
+        0,
+        0,
+        255
+      ],
+      "outside": [
+        255,
+        0,
+        0,
+        255
+      ],
+      "sofa": [
+        255,
+        0,
+        0,
+        255
+      ]
+    },
+    "maskedSofa": {
+      "board": [
+        255,
+        0,
+        0,
+        255
+      ],
+      "gap": [
+        255,
+        0,
+        0,
+        255
+      ],
+      "outside": [
+        255,
+        0,
+        0,
+        255
+      ],
+      "sofa": [
+        0,
+        0,
+        0,
+        3
+      ]
+    }
+  },
+  "behavior": {
+    "ok": true,
+    "checks": {
+      "pause": true,
+      "unknownPose": true,
+      "reduced": true,
+      "reducedSeated": true,
+      "duplicateObservation": true
+    },
+    "widths": [
+      {
+        "requested": 570,
+        "actual": 570,
+        "ok": true
+      },
+      {
+        "requested": 720,
+        "actual": 720,
+        "ok": true
+      },
+      {
+        "requested": 1200,
+        "actual": 1200,
+        "ok": true
+      }
+    ]
+  },
+  "videoDecode": {
+    "ok": true,
+    "movies": [
+      {
+        "mode": "coding",
+        "time": 13.1662,
+        "width": 1218,
+        "height": 468,
+        "readyState": 3,
+        "error": null
+      },
+      {
+        "mode": "research",
+        "time": 23.5491,
+        "width": 1218,
+        "height": 468,
+        "readyState": 3,
+        "error": null
+      },
+      {
+        "mode": "terminal",
+        "time": 20.165799,
+        "width": 1218,
+        "height": 468,
+        "readyState": 3,
+        "error": null
+      },
+      {
+        "mode": "neutral",
+        "time": 7.5498,
+        "width": 1218,
+        "height": 468,
+        "readyState": 4,
+        "error": null
+      }
+    ],
+    "slowPlaybackRate": 0.25
+  },
+  "preservation": {
+    "ok": true,
+    "processesUnchanged": true,
+    "processCount": 6,
+    "shortcutSame": true,
+    "existingInstallerSame": true
+  },
+  "sourceSHA256": {
+    "apps/desktop/office-animation-controller.js": "4cd44acb43489972673570dab4bb41e06e3afe607e48e6449daaf35c9e2d49f6",
+    "apps/desktop/office-development-sprites.js": "f34ce8b426e6242c66c3190d334526fbf4c8b95e595a223effd5a2d57fa62e84",
+    "apps/desktop/office-development-pilot.js": "e8ed8332088fb6fc779f8bb5685c2835bd71bdd7ae6c38d1e4ac74fd76530b4e",
+    "apps/desktop/office-development-pilot.html": "c3209aa0a09ce94d375ffe43b50adb60fd49978dd973daaf30d1098117610116",
+    "apps/desktop/office-pilot-object-layers.js": "fef1c2a571c8067adb69baaa3b4572bc4792a7d518c0ca4f96a7cbcfa52612a9",
+    "apps/desktop/office-pilot-transitions.js": "1af659928a222b49637bc1249c4bdb161d5f64361995dbf146d63066400ffd39",
+    "apps/desktop/office-pilot-object-assets.js": "dd1ad02bd6755d41121c792c96fbf2b44fc2b2c6e1b1c6b8df240a77adefe2e5",
+    "apps/desktop/office-helper-task-policy.js": "4a4aa332d4d263a8f28fa7891afa75c6255e64a1caa2f08e463cf0f320b4e724",
+    "apps/desktop/office-workspace-layout.js": "51ce4d0dfc2e1fef7f875a34162ae75bbe4b6620dd1ede750a53081231efeb30",
+    "apps/desktop/assets/office/claude-canonical-bridge-v6.png": "27caeb4fda218a5eeba6542afa36f4ad65f0c9e7fc376ec3382b31bfa6c1c00a",
+    "apps/desktop/assets/office/claude-canonical-front-v5.png": "24299ae8e97a709fa7e7ec7701beda1a14cf0a60df108c8c1cc8c8bd66ebc0ea",
+    "apps/desktop/assets/office/office-objects-v2.png": "a4f1c66df7ae1a8fcdd1fcbcee213bf1ffb696992772aad104ec73774041aff6"
+  },
+  "artifactLocation": ".local/bridge-objects-review under the original project root",
+  "limits": [
+    "Synthetic observation fixtures only; production real-session integration is outside this pilot.",
+    "Naturalness remains a visual review decision; passing state and pixel checks does not replace it."
+  ],
+  "ok": true
+}
