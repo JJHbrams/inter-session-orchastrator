@@ -1,0 +1,207 @@
+{
+  "date": "2026-11-18",
+  "scope": "isolated synthetic Claude multi-session preview",
+  "counts": {
+    "fixedChair": 1,
+    "parents": 3,
+    "helpers": 6
+  },
+  "productionConnection": false,
+  "providerCalls": false,
+  "installerBuilt": false,
+  "regression": {
+    "tests": 125,
+    "passed": 125,
+    "command": "node --test --test-isolation=none tests/office-*.test.js"
+  },
+  "nativeCycle": {
+    "ok": true,
+    "states": 1929,
+    "stages": [
+      "idle",
+      "parents",
+      "join",
+      "working",
+      "unknown",
+      "working",
+      "helpers-finish",
+      "return",
+      "done"
+    ],
+    "consoleErrors": [],
+    "pageErrors": [],
+    "video": {
+      "bytes": 15017111,
+      "sha256": "cfb346058633626136c1ea2710541180d1c48d218a35b0d6287c2d15578e293c",
+      "width": 1219,
+      "height": 469
+    }
+  },
+  "motion": {
+    "ok": true,
+    "samples": 4612,
+    "minHeadingDot": 0.3900727738003239,
+    "oppositeHeading": 0,
+    "wrongTexture": 0,
+    "unsafeWalkingFloor": 0,
+    "parentIdentityMismatch": 0,
+    "allHelpersCarryEntryProps": true,
+    "rearDocumentVerified": true,
+    "unknownFrozen": true,
+    "peersContinue": true,
+    "roundTrips": [
+      [
+        "p1-h2",
+        {
+          "collected": true,
+          "delivered": true
+        }
+      ],
+      [
+        "p2-h1",
+        {
+          "collected": true,
+          "delivered": true
+        }
+      ],
+      [
+        "p3-h1",
+        {
+          "collected": true,
+          "delivered": true
+        }
+      ]
+    ],
+    "final": [
+      {
+        "id": "p1",
+        "phase": "seated",
+        "seat": "meeting",
+        "position": {
+          "x": 64,
+          "y": 86
+        }
+      },
+      {
+        "id": "p2",
+        "phase": "seated",
+        "seat": "meeting",
+        "position": {
+          "x": 42.5,
+          "y": 85
+        }
+      },
+      {
+        "id": "p3",
+        "phase": "seated",
+        "seat": "meeting",
+        "position": {
+          "x": 54,
+          "y": 91
+        }
+      }
+    ]
+  },
+  "controls": {
+    "ok": true,
+    "widths": [
+      {
+        "width": 570,
+        "actors": 9,
+        "labelOverlapAtCheckpoint": 0
+      },
+      {
+        "width": 720,
+        "actors": 9,
+        "labelOverlapAtCheckpoint": 0
+      },
+      {
+        "width": 1200,
+        "actors": 9,
+        "labelOverlapAtCheckpoint": 0
+      }
+    ],
+    "pauseTimeFrozen": true,
+    "unknownResumePreservesCompletion": true,
+    "speedSamples": [
+      {
+        "rate": 1,
+        "advance": 516.6000000000349
+      },
+      {
+        "rate": 0.25,
+        "advance": 120.82499999996799
+      }
+    ],
+    "restarts": [
+      {
+        "actors": 3,
+        "error": ""
+      },
+      {
+        "actors": 3,
+        "error": ""
+      }
+    ],
+    "errors": []
+  },
+  "videoDecode": {
+    "ok": true,
+    "frames": [
+      {
+        "stage": "join",
+        "time": 12.8994,
+        "width": 1219,
+        "height": 469
+      },
+      {
+        "stage": "working",
+        "time": 26.1489,
+        "width": 1219,
+        "height": 469
+      },
+      {
+        "stage": "unknown",
+        "time": 32.2153,
+        "width": 1219,
+        "height": 469
+      },
+      {
+        "stage": "return",
+        "time": 54.3144,
+        "width": 1219,
+        "height": 469
+      }
+    ],
+    "slow": {
+      "rate": 0.25,
+      "time": 54.4211,
+      "paused": false,
+      "advance": 0.10350000000000392
+    }
+  },
+  "preservation": {
+    "ok": true,
+    "installedProcesses": 6,
+    "allProcessesUnchanged": true,
+    "existingFiles": [
+      {
+        "name": "SessionRooms.lnk",
+        "unchanged": true
+      },
+      {
+        "name": "SessionRooms-1.4.5-x64-setup.exe",
+        "unchanged": true
+      }
+    ],
+    "remainingTestProcesses": 0
+  },
+  "visualReview": {
+    "peak": "All three parents and six helpers visible; server family moved out of partition/sofa silhouette.",
+    "meeting": "Three unique whole-character chair composites, mirrored left seat, fixed crowned chair at whiteboard.",
+    "limits": "49 actor-label bounding-box overlap samples during crossing in 1929 recorded states; no claim that every transient crossing is visually perfect. Fixed checkpoints at 570/720/1200 have zero label overlap.",
+    "future": "Full five-parent/nine-helper and other-provider scope remains pending."
+  },
+  "evidenceLocation": "Original workspace .local/multi-session-review/verification",
+  "ok": true
+}

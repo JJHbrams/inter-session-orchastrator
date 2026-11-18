@@ -20,3 +20,7 @@ test('helper task policy maps only explicit activity and zone evidence',()=>{
  ];
  for(const [agent,[visualTask,targetZone,entryProp,roundTrip]] of cases){const policy=helperTaskPolicy(agent);assert.deepEqual([policy.visualTask,policy.targetZone,policy.entryProp,policy.roundTrip],[visualTask,targetZone,entryProp,roundTrip]);}
 });
+
+test('explicit coding at a parent workspace is not reclassified as terminal work',()=>{
+ for(const zone of ['library','development','server']){const p=helperTaskPolicy({activity:'coding',zone});assert.equal(p.visualTask,'coding');assert.equal(p.targetZone,zone);assert.equal(p.roundTrip,false)}
+});

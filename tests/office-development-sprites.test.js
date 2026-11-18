@@ -171,3 +171,12 @@ test('front carried poses use one full-body scale even when the document hides o
  const env=spriteRuntime(),p=createOfficeDevelopmentSprite(env.P,{atlases:env.atlases});
  for(const prop of ['briefcase','fileFolder'])for(const distance of [0,4,8,12]){p.update({kind:'subagent',phase:'entering',facing:'front-right',entryProp:prop,walkDistance:distance},0);assert.equal(p.root.children[0].sizeScale.y,52/194);assert.equal(p.root._bodyBounds.sourceBodyHeight,194)}p.destroy();
 });
+
+test('floor work parents use complete activity sprites without acquiring a workstation chair',()=>{
+ for(const [task,row,column]of [['coding',1,0],['research',0,3],['terminal',1,1]]){const p=pilotSpriteChoice({kind:'session',phase:'working',seat:'development',workSeated:false,visualTask:task});assert.equal(p.kind,'sprites');assert.equal(p.row,row);assert.equal(p.column,column);assert.equal(p.chairSeat,null);assert.equal(p.anchorMode,'floor')}
+});
+test('mirrored meeting seats keep the whole chair and floor handoff direction consistent',()=>{
+ const seated=pilotSpriteChoice({phase:'seated',seat:'meeting',meetingMirror:true});assert.equal(seated.mirror,true);assert.equal(seated.chairSeat,'meeting');
+ const rise=pilotSpriteChoice({phase:'standing',seat:'meeting',meetingMirror:true,phaseProgress:.99});assert.equal(rise.clip,'neutralBackRight');assert.equal(rise.mirror,false);assert.equal(rise.chairSeat,null);
+ const sit=pilotSpriteChoice({phase:'sitting',seat:'meeting',meetingMirror:true,phaseProgress:0});assert.equal(sit.mirror,false);
+});

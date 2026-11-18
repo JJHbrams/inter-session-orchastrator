@@ -28,3 +28,12 @@ test('an actor destroyed during an atlas load never receives a late mask',async(
  const pending=layers.retain(display,['whiteboard']);display.destroyed=true;resolveLoad({source:{}});
  assert.equal(await pending,null);assert.equal(attached,0);layers.destroy();
 });
+
+test('concurrent actors share one pending object union without duplicate render textures',async()=>{
+ const f=pixi();let done,loads=0;const base=new Promise(resolve=>done=resolve),layers=createOfficePilotObjectLayers({P:f.P,renderer:f.renderer,assets,load:()=>{loads++;return base},logical:()=>({w:200,h:100})});
+ const a={setMask(o){this.options=o}},b={setMask(o){this.options=o}},pa=layers.retain(a,['whiteboard']),pb=layers.retain(b,['whiteboard']);done({source:{}});await Promise.all([pa,pb]);assert.equal(loads,1);assert.equal(f.renders.length,1);assert.equal(a.options.mask.texture,b.options.mask.texture);layers.destroy();
+});
+test('resize invalidates a pending mask build before it can allocate or attach an old-size matte',async()=>{
+ const f=pixi();let done;const base=new Promise(resolve=>done=resolve);let width=200;const layers=createOfficePilotObjectLayers({P:f.P,renderer:f.renderer,assets,load:()=>base,logical:()=>({w:width,h:100})}),display={setMask(o){this.options=o}};
+ const pending=layers.retain(display,['whiteboard']);width=320;layers.clear();done({source:{}});assert.equal(await pending,null);assert.equal(f.renders.length,0);await layers.retain(display,['whiteboard']);assert.equal(f.renders.length,1);assert.equal(display.options.mask.texture.options.width,320);layers.destroy();
+});

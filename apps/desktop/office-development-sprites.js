@@ -11,6 +11,7 @@ const neutralFor=facing=>{
  const clip=['back-left','back-right'].includes(facing)?'neutralBackRight':/^back/.test(facing)?'neutralBack':facing==='front-left'?'neutralFrontRight':/^front/.test(facing)?'neutralFrontRight':'neutralSide';
  return transition(clip,0,{mirror:clip==='neutralSide'?facing==='right':/left$/.test(facing||'')});
 };
+const meetingVariant=(actor,pick)=>actor.meetingMirror?{...pick,mirror:!pick.mirror}:pick;
 const sharedNeutral=seat=>transition('neutralBackRight',0,{mirror:seat==='meeting'});
 const transitionStep=(actor,clip,reverse,seat)=>{
  const frames=clipFrames(clip),progress=Math.max(0,Math.min(1,actor.phaseProgress||0)),index=Math.min(frames-1,Math.floor(progress*frames));
@@ -41,11 +42,12 @@ export const pilotTransitionUrls=()=>[...new Set([...Object.values(CLAUDE_PILOT_
 
 export const pilotSpriteChoice=(actor,time=0)=>{
  const phase=actor.phase||'hold',facing=actor.facing||'front';
- if(phase==='standing')return transitionStep(actor,actor.seat==='development'?'developmentSit':'meetingRise',actor.seat==='development',actor.seat||'meeting');
- if(phase==='sitting')return transitionStep(actor,actor.seat==='development'?'developmentSit':'meetingRise',actor.seat==='meeting',actor.seat||'meeting');
+ if(phase==='standing'){const pick=transitionStep(actor,actor.seat==='development'?'developmentSit':'meetingRise',actor.seat==='development',actor.seat||'meeting');return actor.seat==='meeting'?meetingVariant(actor,pick):pick;}
+ if(phase==='sitting'){const pick=transitionStep(actor,actor.seat==='development'?'developmentSit':'meetingRise',actor.seat==='meeting',actor.seat||'meeting');return actor.seat==='meeting'?meetingVariant(actor,pick):pick;}
  if(phase==='seated'&&actor.seat==='development')return seatPick('typing',0,'development');
+ if(phase==='working'&&actor.workSeated===false){const task=actor.visualTask||actor.activity;if(['research','reading'].includes(task))return classic(0,3);if(task==='terminal')return classic(1,1);if(task==='coding')return classic(1,0);return neutralFor(facing);}
  if(phase==='working'&&actor.seat==='development')return seatPick('typing',Math.floor(time/180)%clipFrames('typing'),'development');
- if(phase==='seated'&&actor.seat==='meeting')return seatPick('meetingRise',actor.observedState==='running'&&time%4400>=4160?1:0,'meeting');
+ if(phase==='seated'&&actor.seat==='meeting')return meetingVariant(actor,seatPick('meetingRise',actor.observedState==='running'&&time%4400>=4160?1:0,'meeting'));
  if(phase==='entering'&&actor.kind==='subagent'&&actor.entryProp)return travelPick(actor,travelFrame(actor),actor.entryProp);
  if(phase==='taskMoving'&&actor.kind==='subagent'&&actor.visualTask==='research'&&actor.helperStage==='delivering')return travelPick(actor,travelFrame(actor),'fileFolder');
  if(phase==='approachingSeat'||phase==='leavingSeat'){
