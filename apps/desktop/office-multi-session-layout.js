@@ -6,7 +6,7 @@ const parent=(id,label,color,workZone,workSeated,meetingSeat,meetingFacing,workS
 export const MULTI_SESSION_PARENTS=Object.freeze([
  parent('p1','민아','#65d8bd','development',true,point(64,86),'back-left',point(60.75,47.25),['p1-h1','p1-h2']),
  parent('p2','도윤','#efb560','library',false,point(42.5,85),'back-right',point(22,50),['p2-h1','p2-h2']),
- parent('p3','준호','#a4a1ff','server',false,point(54,91),'back-left',point(89,65),['p3-h1','p3-h2'])
+ parent('p3','준호','#a4a1ff','server',false,point(54,91),'back-left',point(75,46),['p3-h1','p3-h2'])
 ]);
 export const MULTI_SESSION_HELPERS=Object.freeze([
  {id:'p1-h1',parentId:'p1',activity:'coding',zone:'development'},{id:'p1-h2',parentId:'p1',activity:'reading',zone:'library'},
@@ -16,13 +16,13 @@ export const MULTI_SESSION_HELPERS=Object.freeze([
 export const MULTI_SESSION_FIXTURE=Object.freeze({parents:Object.freeze(MULTI_SESSION_PARENTS.map(p=>Object.freeze({id:p.id,sessionId:p.id,label:p.label,provider:'claude',kind:'session',role:'participant',state:'idle',activity:'coding',zone:p.workZone}))),helpers:MULTI_SESSION_HELPERS,chair:Object.freeze({id:'chair',kind:'session',role:'chair',state:'idle',activity:'none',zone:'table'})});
 
 const handoffs=Object.freeze({
- 'p1-h1':point(53,53),'p1-h2':point(64,52),'p2-h1':point(27,60),'p2-h2':point(34,60),'p3-h1':point(84,69),'p3-h2':point(78,66)
+ 'p1-h1':point(53,53),'p1-h2':point(64,52),'p2-h1':point(27,60),'p2-h2':point(34,60),'p3-h1':point(69.5,50),'p3-h2':point(72,36)
 });
 const targets=Object.freeze({
- 'p1-h1':point(53,53),'p1-h2':point(14,59),'p2-h1':point(17,55),'p2-h2':point(34,60),'p3-h1':point(92,77),'p3-h2':point(78,66)
+ 'p1-h1':point(53,53),'p1-h2':point(14,59),'p2-h1':point(17,55),'p2-h2':point(34,60),'p3-h1':point(80,47),'p3-h2':point(72,36)
 });
 const patrols=Object.freeze({
- 'p1-h1':Object.freeze([point(53,53),point(56,54)]),'p2-h2':Object.freeze([point(34,60),point(31,65)]),'p3-h2':Object.freeze([point(78,66),point(80,69)])
+ 'p1-h1':Object.freeze([point(53,53),point(56,54)]),'p2-h2':Object.freeze([point(34,60),point(31,65)]),'p3-h2':Object.freeze([point(72,36),point(71,37)])
 });
 export function multiSessionLayout(parentConfig){
  const base=DEVELOPMENT_PILOT_LAYOUT;
@@ -33,5 +33,5 @@ export function validateMultiSessionLayout(){
  const helperStops=MULTI_SESSION_HELPERS.map(h=>({id:h.id,parentId:h.parentId,points:[handoffs[h.id],targets[h.id],...(patrols[h.id]||[])]}));
  const parentDistance=helperStops.every(h=>h.points.every(point=>distance(point,MULTI_SESSION_PARENTS.find(parent=>parent.id===h.parentId).workSeated?DEVELOPMENT_PILOT_LAYOUT.developmentSeat:MULTI_SESSION_PARENTS.find(parent=>parent.id===h.parentId).workStand)>=12));
  const helperDistance=helperStops.every((h,index)=>helperStops.slice(index+1).every(other=>h.points.every(point=>other.points.every(candidate=>distance(point,candidate)>=8))));
- return stops.every(p=>canStand(p)&&roomContains(p))&&parentDistance&&helperDistance&&stops.every(p=>safePath(DEVELOPMENT_PILOT_LAYOUT.door,p).every((q,i,a)=>i===0||segmentClear(a[i-1],q)));
+ return stops.every(p=>canStand(p)&&roomContains(p))&&parentDistance&&helperDistance&&stops.every(p=>{const route=safePath(DEVELOPMENT_PILOT_LAYOUT.door,p);return route.length>0&&route.every((q,i,a)=>i===0||segmentClear(a[i-1],q));});
 }

@@ -21,3 +21,8 @@ test('unknown helper freezes while peers continue and room reset clears old acto
 test('exported reserved stops are walkable and parent completion keeps each meeting seat',()=>{
  const c=createOfficeMultiSessionController(),agents=[...parents('running'),...helpers('running')];c.setSnapshot({roomId:'r',agents});run(c);c.setSnapshot({roomId:'r',agents:[...parents('completed'),...helpers('completed')]});run(c,16000);const state=c.getState();for(const seat of state.seats)assert.equal(canStand(seat.position),true);assert.ok(state.actors.filter(a=>a.kind==='session').every(a=>a.seat==='meeting'));
 });
+
+test('canonical session aliases retain children and stale ISO polls cannot roll a parent back',()=>{
+ const c=createOfficeMultiSessionController(),parent={...MULTI_SESSION_FIXTURE.parents[0],id:'runtime-a',sessionId:'p1',state:'completed',updatedAt:'2026-11-18T10:00:00.000Z'},child={...MULTI_SESSION_FIXTURE.helpers[0],kind:'subagent',role:'helper',parentId:'p1',state:'running',updatedAt:'2026-11-18T10:00:00.000Z'};
+ c.setSnapshot({roomId:'r',agents:[parent,child]});assert.ok(c.getState().actors.some(a=>a.id===child.id));c.setSnapshot({roomId:'r',agents:[{...parent,state:'running',updatedAt:'2026-11-18T09:00:00.000Z'},child]});assert.equal(c.getState().actors.find(a=>a.id==='p1').observedState,'completed');
+});
