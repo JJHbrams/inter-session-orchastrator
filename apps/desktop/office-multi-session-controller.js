@@ -13,12 +13,12 @@ export function createOfficeMultiSessionController(){
   const controller=createOfficeAnimationController({layout,workZone:config.workZone,workSeated:config.workSeated,meetingFacing:config.meetingFacing,helperHandoffs:layout.helperHandoffs,helperTargets:layout.helperTargets,helperPatrols:layout.helperPatrols});
   controller.setConnection(connection);controller.setPresentation(presentation);controllers.set(config.id,controller);configs.set(config.id,config);return controller;
  };
- const normalizeParent=(agent,config)=>({...agent,id:config.id,kind:'session',parentId:null,label:agent.label||config.label,provider:agent.provider||'claude',zone:agent.zone===config.workZone?'development':agent.zone});
+ const normalizeParent=(agent,config)=>({...agent,id:config.id,kind:'session',parentId:null,label:agent.label||config.label,provider:agent.provider||'claude'});
  return {
   setSnapshot(snapshot={}){
    if(destroyed)return;
    const nextRoom=snapshot.roomId??roomId;
-   if(nextRoom!==roomId){roomId=nextRoom;rawById.clear();for(const controller of controllers.values())controller.setRoom(nextRoom);}
+   if(nextRoom!==roomId){roomId=nextRoom;time=0;rawById.clear();for(const controller of controllers.values())controller.setRoom(nextRoom);}
    const incoming=(snapshot.agents||[]).filter(a=>a&&a.id&&a.role!=='chair');
    const parents=incoming.filter(a=>a.kind==='session'&&!a.parentId).map(a=>[a,configFor(a)]).filter(([,config])=>config);
    const byParent=new Map(parents.map(([a,c])=>[a.id,{raw:a,config:c,agents:[]} ]));
@@ -33,12 +33,12 @@ export function createOfficeMultiSessionController(){
   tick(ms=0){if(destroyed||!connection||!presentation.visible||presentation.collapsed||presentation.reducedMotion)return;time+=Math.max(0,Number(ms)||0);for(const controller of controllers.values())controller.tick(ms);},
   getState(){
    const actors=[];
-   for(const [id,controller] of controllers){const config=configs.get(id);for(const actor of controller.getState().actors){const raw=rawById.get(actor.id)||{};actors.push({...actor,label:raw.label||config.label,rawLabel:raw.label||config.label,provider:raw.provider||'claude',groupColor:config.color,workZone:config.workZone,workSeated:config.workSeated,meetingMirror:config.meetingFacing==='back-left',meetingAnchor:copy(config.meetingSeat),developmentAnchor:copy(config.workStand),seatMix:config.workSeated||actor.seat!=='development'?actor.seatMix:0});}}
-   return {roomId,time,actors,seats:MULTI_SESSION_PARENTS.map(p=>({parentId:p.id,position:copy(p.meetingSeat),facing:p.meetingFacing,mirror:p.meetingFacing==='back-left'})),workSeats:[{parentId:'p1',position:{x:57,y:41.9},seated:true}],events:[]};
+   for(const [id,controller] of controllers){const config=configs.get(id);for(const actor of controller.getState().actors){const raw=rawById.get(actor.id)||{};actors.push({...actor,label:raw.label||config.label,rawLabel:raw.label||config.label,provider:raw.provider||'claude',zone:raw.zone??actor.zone,activity:raw.activity??actor.activity,visualTask:actor.kind==='session'?(raw.activity||'neutral'):actor.visualTask,groupColor:config.color,workZone:config.workZone,workSeated:config.workSeated,meetingMirror:config.meetingFacing==='back-right',meetingAnchor:copy(config.meetingSeat),developmentAnchor:copy(config.workSeated?{x:57,y:41.9}:config.workStand),seatMix:config.workSeated||actor.seat!=='development'?actor.seatMix:0});}}
+   return {roomId,time,actors,seats:MULTI_SESSION_PARENTS.map(p=>({parentId:p.id,position:copy(p.meetingSeat),facing:p.meetingFacing,mirror:p.meetingFacing==='back-right'})),workSeats:[{parentId:'p1',position:{x:57,y:41.9},seated:true}],events:[]};
   },
   setConnection(value){connection=Boolean(value);for(const c of controllers.values())c.setConnection(connection);},
   setPresentation(value){presentation={...presentation,...value};for(const c of controllers.values())c.setPresentation(presentation);},
-  setRoom(id){if(id!==roomId){roomId=id;rawById.clear();for(const c of controllers.values())c.setRoom(id);}},
+  setRoom(id){if(id!==roomId){roomId=id;time=0;rawById.clear();for(const c of controllers.values())c.setRoom(id);}},
   destroy(){destroyed=true;rawById.clear();for(const c of controllers.values())c.destroy();controllers.clear();configs.clear();}
  };
 }
