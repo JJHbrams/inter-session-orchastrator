@@ -10,11 +10,12 @@ const neutralFor=facing=>{
  const clip=facing==='back-left'?'neutralBackRight':/^back/.test(facing)?'neutralBack':facing==='front-left'?'neutralFrontRight':/^front/.test(facing)?'neutralFrontRight':'neutralSide';
  return transition(clip,0,{mirror:/left$/.test(facing||'')});
 };
+const sharedNeutral=seat=>transition('neutralBackRight',0,{mirror:seat==='meeting'});
 const transitionStep=(actor,clip,reverse,seat)=>{
  const frames=clipFrames(clip),progress=Math.max(0,Math.min(1,actor.phaseProgress||0)),index=Math.min(frames-1,Math.floor(progress*frames)),actual=reverse?frames-1-index:index;
- return actual===frames-1&&clip==='meetingRise'||actual===0&&clip==='developmentSit'
-  ?transition(clip,index,{reverse})
-  :seatPick(clip,index,seat);
+ if(clip==='meetingRise'&&((actor.phase==='standing'&&progress>.84)||(actor.phase==='sitting'&&progress<.16)))return sharedNeutral('meeting');
+ if(clip==='developmentSit'&&((actor.phase==='standing'&&progress>.86)||(actor.phase==='sitting'&&progress<.14)))return sharedNeutral('development');
+ return seatPick(clip,index,seat);
 };
 const classic=(row,column)=>({kind:'sprites',row,column,anchorMode:'floor',chairSeat:null,mirror:false});
 const action=(row,column,prop)=>({kind:'action',asset:'claude-travel',row,column,prop,anchorMode:'floor',chairSeat:null,mirror:false});
@@ -28,6 +29,12 @@ export const pilotSpriteChoice=(actor,time=0)=>{
  if(phase==='working'&&actor.seat==='development')return seatPick('typing',Math.floor(time/180)%clipFrames('typing'),'development');
  if(phase==='seated'&&actor.seat==='meeting')return seatPick('meetingRise',actor.observedState==='running'&&time%4400>=4160?1:0,'meeting');
  if(phase==='entering'&&actor.kind==='subagent'&&actor.entryProp)return action(actor.entryProp==='fileFolder'?1:0,0,actor.entryProp);
+ if(phase==='approachingSeat'||phase==='leavingSeat'){
+  const progress=Math.max(0,Math.min(1,actor.phaseProgress||0));
+  if(progress<.16||progress>.84)return sharedNeutral('development');
+  const index=Math.min(clipFrames('backWalk')-1,1+Math.floor((progress-.16)/.68*2));
+  return transition('backWalk',index,{reverse:phase==='leavingSeat'});
+ }
  if(phase==='localWork'&&actor.kind==='subagent'){
   if(actor.visualTask==='coding')return classic(1,0);
   if(actor.visualTask==='terminal')return classic(1,1);
@@ -49,7 +56,11 @@ export const pilotSpriteChoice=(actor,time=0)=>{
 export function createOfficeDevelopmentSprite(P,{id='actor',atlases}){
  const root=new P.Container(),sprite=new P.Sprite(P.Texture.EMPTY);root.label=`pilot-sprite:${id}`;root.sortableChildren=true;sprite.zIndex=2;root.addChild(sprite);
  const set=(actor,time=0)=>{
-  const pick=pilotSpriteChoice(actor,time);let asset,base,index,frame,geo,key,nominal,url;
+  const walking=WALKING.has(actor.phase)&&!['approachingSeat','leavingSeat'].includes(actor.phase);
+  if(walking&&root._walkPhase!==actor.phase){root._walkPhase=actor.phase;root._walkStartDistance=actor.walkDistance||0}
+  if(!walking)root._walkPhase=null;
+  const pickedActor=walking?{...actor,walkDistance:Math.max(0,(actor.walkDistance||0)-(root._walkStartDistance||0))}:actor;
+  const pick=pilotSpriteChoice(pickedActor,time);let asset,base,index,frame,geo,key,nominal,url;
   if(pick.kind==='transition'){
    const clip=CLAUDE_PILOT_TRANSITIONS.clips[pick.clip];index=pick.reverse?clip.frames.length-1-pick.index:pick.index;geo=clip.frames[index];frame=geo.frame;base=atlases[clip.url];key=`${clip.url}:${index}`;nominal=clip.bodyHeight||geo.body[3];url=clip.url;
   }else if(pick.kind==='action'){

@@ -4,10 +4,8 @@ import {pilotSpriteChoice,createOfficeDevelopmentSprite,pilotTransitionUrls} fro
 
 test('interaction picks state their fixed chair ownership and shared endpoints stay on the floor',()=>{
  assert.deepEqual(pilotSpriteChoice({phase:'seated',seat:'meeting',seatMix:1,facing:'back-left'}),{kind:'transition',clip:'meetingRise',index:0,reverse:false,mirror:false,anchorMode:'meeting',chairSeat:'meeting'});
- assert.equal(pilotSpriteChoice({phase:'standing',seat:'meeting',phaseProgress:.99}).anchorMode,'floor');
- assert.equal(pilotSpriteChoice({phase:'sitting',seat:'meeting',phaseProgress:0}).chairSeat,null);
- assert.equal(pilotSpriteChoice({phase:'standing',seat:'development',phaseProgress:.99}).anchorMode,'floor');
- assert.equal(pilotSpriteChoice({phase:'sitting',seat:'development',phaseProgress:0}).chairSeat,null);
+ for(const actor of [{phase:'standing',seat:'meeting',phaseProgress:.99},{phase:'sitting',seat:'meeting',phaseProgress:0}])assert.deepEqual(pilotSpriteChoice(actor),{kind:'transition',clip:'neutralBackRight',index:0,reverse:false,mirror:true,anchorMode:'floor',chairSeat:null});
+ for(const actor of [{phase:'standing',seat:'development',phaseProgress:.99},{phase:'sitting',seat:'development',phaseProgress:0}])assert.deepEqual(pilotSpriteChoice(actor),{kind:'transition',clip:'neutralBackRight',index:0,reverse:false,mirror:false,anchorMode:'floor',chairSeat:null});
  assert.deepEqual(pilotSpriteChoice({phase:'working',seat:'development',observedState:'running'},0),{kind:'transition',clip:'typing',index:0,reverse:false,mirror:false,anchorMode:'development',chairSeat:'development'});
 });
 
@@ -16,8 +14,9 @@ test('floor movement uses only canonical front/back walks and correct back-left 
  assert.equal(front.clip,'frontWalk');assert.equal(front.anchorMode,'floor');assert.equal(front.chairSeat,null);
  const rear=pilotSpriteChoice({phase:'walking',facing:'back-left',walkDistance:8});
  assert.equal(rear.clip,'backWalk');assert.equal(rear.mirror,true);
- assert.equal(pilotSpriteChoice({phase:'approachingSeat',facing:'back-right'}).chairSeat,null);
- assert.equal(pilotSpriteChoice({phase:'leavingSeat',facing:'back-right'}).anchorMode,'floor');
+ const approach=pilotSpriteChoice({phase:'approachingSeat',phaseProgress:.5,facing:'back-right'});
+ assert.equal(approach.clip,'backWalk');assert.ok([1,2].includes(approach.index));assert.equal(approach.chairSeat,null);
+ assert.equal(pilotSpriteChoice({phase:'leavingSeat',phaseProgress:.5,facing:'back-right'}).reverse,true);
 });
 
 test('helper semantic poses reserve entry props and do not turn coding into a book',()=>{
@@ -60,6 +59,19 @@ test('freeze preserves an already rendered whole bitmap while first unknown choo
  unknown.update({phase:'hold',observedState:'unknown',facing:'back-right'},0);
  assert.notEqual(unknown.root.children[0].texture,env.P.Texture.EMPTY);
  unknown.destroy();player.destroy();
+});
+
+test('all three interaction handoffs render the actual shared neutral frame and walks restart on frame zero',()=>{
+ const env=spriteRuntime(),player=createOfficeDevelopmentSprite(env.P,{id:'parent',atlases:env.atlases});
+ for(const actor of [
+  {phase:'standing',seat:'meeting',phaseProgress:.99,facing:'back-left'},
+  {phase:'sitting',seat:'meeting',phaseProgress:0,facing:'back-left'},
+  {phase:'standing',seat:'development',phaseProgress:.99,facing:'back-right'},
+  {phase:'sitting',seat:'development',phaseProgress:0,facing:'back-right'}
+ ]){player.update(actor,0);assert.equal(player.root._pick.clip,'neutralBackRight');assert.equal(player.root._bodyBounds.index,0);assert.equal(player.root._sourceURL,'/assets/office/claude-canonical-bridge-v6.png')}
+ player.update({phase:'walking',facing:'back-right',walkDistance:91},0);
+ assert.equal(player.root._bodyBounds.index,0);
+ player.destroy();
 });
 
 test('canonical sources include bridges, front walk, classic helper and entry atlas',()=>{
