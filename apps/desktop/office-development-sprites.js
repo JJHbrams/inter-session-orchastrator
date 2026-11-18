@@ -2,10 +2,10 @@ import {OFFICE_ACTION_ASSETS,OFFICE_ACTION_GEOMETRY} from './office-action-frame
 import {CLAUDE_PILOT_TRANSITIONS} from './office-pilot-transitions.js';
 
 export const CLAUDE_SPRITE_ASSET=Object.freeze({url:'/assets/office/claude-sprites.png',columns:4,rows:2,size:[1774,887],frames:[[87,80,282,307],[525,80,282,307],[964,79,278,308],[1401,82,290,306],[80,525,319,307],[518,527,300,304],[955,513,287,318],[1405,530,310,301]],bodies:[[98,90,259,245],[537,89,270,242],[975,89,257,246],[1411,82,270,271]],bodyHeight:245});
-const WALKING=new Set(['walking','entering','exiting','localMoving','approachingSeat','leavingSeat']);
+const WALKING=new Set(['walking','entering','exiting','localMoving','taskMoving','approachingSeat','leavingSeat']);
 const clipFrames=clip=>CLAUDE_PILOT_TRANSITIONS.clips[clip].frames.length;
 const transition=(clip,index,{reverse=false,mirror=false,anchorMode='floor',chairSeat=null}={})=>({kind:'transition',clip,index,reverse,mirror,anchorMode,chairSeat});
-const seatPick=(clip,index,seat)=>transition(clip,index,{anchorMode:seat,chairSeat:seat});
+const seatPick=(clip,index,seat,{reverse=false}={})=>transition(clip,index,{reverse,anchorMode:seat,chairSeat:seat});
 const neutralFor=facing=>{
  const clip=facing==='back-left'?'neutralBackRight':/^back/.test(facing)?'neutralBack':facing==='front-left'?'neutralFrontRight':/^front/.test(facing)?'neutralFrontRight':'neutralSide';
  return transition(clip,0,{mirror:/left$/.test(facing||'')});
@@ -15,7 +15,7 @@ const transitionStep=(actor,clip,reverse,seat)=>{
  const frames=clipFrames(clip),progress=Math.max(0,Math.min(1,actor.phaseProgress||0)),index=Math.min(frames-1,Math.floor(progress*frames)),actual=reverse?frames-1-index:index;
  if(clip==='meetingRise'&&((actor.phase==='standing'&&progress>.84)||(actor.phase==='sitting'&&progress<.16)))return sharedNeutral('meeting');
  if(clip==='developmentSit'&&((actor.phase==='standing'&&progress>.86)||(actor.phase==='sitting'&&progress<.14)))return sharedNeutral('development');
- return seatPick(clip,index,seat);
+ return seatPick(clip,index,seat,{reverse});
 };
 const classic=(row,column)=>({kind:'sprites',row,column,anchorMode:'floor',chairSeat:null,mirror:false});
 const action=(row,column,prop)=>({kind:'action',asset:'claude-travel',row,column,prop,anchorMode:'floor',chairSeat:null,mirror:false});
@@ -35,10 +35,10 @@ export const pilotSpriteChoice=(actor,time=0)=>{
   const index=Math.min(clipFrames('backWalk')-1,1+Math.floor((progress-.16)/.68*2));
   return transition('backWalk',index,{reverse:phase==='leavingSeat'});
  }
- if(phase==='localWork'&&actor.kind==='subagent'){
+ if((phase==='localWork'||phase==='taskWork')&&actor.kind==='subagent'){
   if(actor.visualTask==='coding')return classic(1,0);
   if(actor.visualTask==='terminal')return classic(1,1);
-  if(actor.visualTask==='research'&&actor.helperStage==='collecting')return classic(0,3);
+  if(phase==='taskWork'&&actor.visualTask==='research'&&actor.helperStage==='collecting')return classic(0,3);
  }
  if(phase==='aligning'||phase==='localWork'||phase==='hold')return neutralFor(facing);
  if(WALKING.has(phase)){
