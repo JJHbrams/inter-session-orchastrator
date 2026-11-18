@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createOfficeMultiSessionController} from '../apps/desktop/office-multi-session-controller.js';
+import {MULTI_SESSION_FIXTURE,MULTI_SESSION_PARENTS} from '../apps/desktop/office-multi-session-layout.js';
+import {canStand} from '../apps/desktop/office-scene-space.js';
+
+const parents=state=>MULTI_SESSION_FIXTURE.parents.map(p=>({...p,state,zone:MULTI_SESSION_PARENTS.find(config=>config.id===p.id).workZone}));
+const helpers=state=>MULTI_SESSION_FIXTURE.helpers.map(h=>({...h,kind:'subagent',role:'helper',state,provider:'claude'}));
+const run=(c,ms=12000)=>{for(let t=0;t<ms;t+=50)c.tick(50);};
+
+test('three parents and six helpers remain identity-stable across reordered polls',()=>{
+ const c=createOfficeMultiSessionController(),agents=[...parents('running'),...helpers('running')];c.setSnapshot({roomId:'r',agents});run(c);
+ let state=c.getState();assert.equal(state.actors.length,9);assert.equal(state.seats.length,3);assert.equal(state.workSeats.length,1);assert.ok(state.actors.every(a=>a.label&&a.groupColor&&a.meetingAnchor&&a.developmentAnchor));
+ const before=new Map(state.actors.map(a=>[a.id,a.walkDistance]));c.setSnapshot({roomId:'r',agents:[...agents].reverse()});state=c.getState();for(const a of state.actors)assert.equal(a.walkDistance,before.get(a.id));
+});
+
+test('unknown helper freezes while peers continue and room reset clears old actors',()=>{
+ const c=createOfficeMultiSessionController(),agents=[...parents('running'),...helpers('running')];c.setSnapshot({roomId:'r',agents});run(c,2000);const held=c.getState().actors.find(a=>a.id==='p2-h1'),peer=c.getState().actors.find(a=>a.id==='p1-h1');c.setSnapshot({roomId:'r',agents:agents.map(a=>a.id==='p2-h1'?{...a,state:'unknown'}:a)});c.tick(1000);assert.deepEqual(c.getState().actors.find(a=>a.id==='p2-h1').position,held.position);const later=c.getState().actors.find(a=>a.id==='p1-h1');assert.ok(later.workTime>peer.workTime||later.walkDistance>peer.walkDistance);c.setRoom('next');assert.equal(c.getState().actors.length,0);
+});
+
+test('exported reserved stops are walkable and parent completion keeps each meeting seat',()=>{
+ const c=createOfficeMultiSessionController(),agents=[...parents('running'),...helpers('running')];c.setSnapshot({roomId:'r',agents});run(c);c.setSnapshot({roomId:'r',agents:[...parents('completed'),...helpers('completed')]});run(c,16000);const state=c.getState();for(const seat of state.seats)assert.equal(canStand(seat.position),true);assert.ok(state.actors.filter(a=>a.kind==='session').every(a=>a.seat==='meeting'));
+});
