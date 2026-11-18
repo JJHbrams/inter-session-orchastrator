@@ -24,7 +24,7 @@ test('helper semantic poses reserve entry props and do not turn coding into a bo
  assert.equal(pilotSpriteChoice({kind:'subagent',phase:'entering',entryProp:'fileFolder'}).prop,'fileFolder');
  const coding=pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'coding'});
  assert.deepEqual([coding.row,coding.column],[1,0]);
- const research=pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'research',helperStage:'collecting'});
+ const research=pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'});
  assert.deepEqual([research.row,research.column],[0,3]);
 });
 
@@ -72,6 +72,32 @@ test('all three interaction handoffs render the actual shared neutral frame and 
  player.update({phase:'walking',facing:'back-right',walkDistance:91},0);
  assert.equal(player.root._bodyBounds.index,0);
  player.destroy();
+});
+
+test('chair transition reverse is applied to the rendered frame in every direction',()=>{
+ const env=spriteRuntime(),player=createOfficeDevelopmentSprite(env.P,{id:'parent',atlases:env.atlases});
+ const actual=(phase,seat,progress)=>{player.update({phase,seat,phaseProgress:progress,facing:'back-right'},0);return [player.root._pick.clip,player.root._pick.actualIndex]};
+ assert.deepEqual(actual('standing','meeting',0),['meetingRise',0]);
+ assert.deepEqual(actual('standing','meeting',.4),['meetingRise',2]);
+ assert.deepEqual(actual('standing','meeting',.8),['meetingRise',4]);
+ assert.deepEqual(actual('sitting','meeting',.2),['meetingRise',3]);
+ assert.deepEqual(actual('sitting','meeting',.4),['meetingRise',2]);
+ assert.deepEqual(actual('sitting','meeting',.99),['meetingRise',0]);
+ assert.deepEqual(actual('standing','development',0),['developmentSit',5]);
+ assert.deepEqual(actual('standing','development',.4),['developmentSit',3]);
+ assert.deepEqual(actual('standing','development',.8),['developmentSit',1]);
+ assert.deepEqual(actual('sitting','development',.2),['developmentSit',1]);
+ assert.deepEqual(actual('sitting','development',.4),['developmentSit',2]);
+ assert.deepEqual(actual('sitting','development',.99),['developmentSit',5]);
+ player.destroy();
+});
+
+test('task movement uses a walk while books are limited to collecting task work',()=>{
+ assert.equal(pilotSpriteChoice({kind:'subagent',phase:'taskMoving',visualTask:'research',facing:'back-right'}).clip,'backWalk');
+ assert.equal(pilotSpriteChoice({kind:'subagent',phase:'localWork',visualTask:'research',helperStage:'collecting',facing:'back-right'}).clip,'neutralBack');
+ assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'research',helperStage:'collecting'}).column],[0,3]);
+ assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'terminal'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'terminal'}).column],[1,1]);
+ assert.deepEqual([pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'coding'}).row,pilotSpriteChoice({kind:'subagent',phase:'taskWork',visualTask:'coding'}).column],[1,0]);
 });
 
 test('canonical sources include bridges, front walk, classic helper and entry atlas',()=>{
