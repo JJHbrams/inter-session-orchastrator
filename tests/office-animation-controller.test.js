@@ -42,17 +42,23 @@ test('pilot movement facing and renderer travel metadata agree for all eight dir
  for(let i=0;i<targets.length;i++){const facing=facingForMovement(origin,targets[i]);assert.equal(facing,PILOT_FACINGS[i]);const travel=pilotTravelDirection(facing);assert.equal(travel.x,Math.sign(targets[i].x-origin.x));assert.equal(travel.y,Math.sign(targets[i].y-origin.y));assert.equal(travel.rear,['back','back-left','back-right'].includes(facing));assert.equal(travel.mirror,['left','front-left','back-left'].includes(facing));}
 });
 
-test('walking phases face their next movement vector, including a final short segment',()=>{
- const c=createOfficeAnimationController();c.setSnapshot({roomId:'r',agents:[parent('running','development'),helper('running')]});
- const walking=new Set(['walking','entering','exiting','localMoving','taskMoving']);let observed=0;
- for(let elapsed=0;elapsed<30000;elapsed+=17){c.tick(17);for(const actor of c.getState().actors)if(walking.has(actor.phase)){observed++;assert.ok(PILOT_FACINGS.includes(actor.facing));}}
- assert.ok(observed>0);
+test('every walking phase faces its actual displacement, including final short segments',()=>{
+ const c=createOfficeAnimationController(),local={...helper(),id:'pilot-local'},task={...helper(),id:'pilot-task',activity:'reading',zone:'library'};
+ c.setSnapshot({roomId:'r',agents:[parent('running','development'),local,task]});
+ const walking=new Set(['walking','entering','exiting','localMoving','taskMoving']),seen=new Set();let vectorSamples=0;
+ const observe=(ms,count)=>{for(let elapsed=0;elapsed<count;elapsed+=ms){const before=new Map(c.getState().actors.map(a=>[a.id,a]));c.tick(ms);for(const after of c.getState().actors){const prior=before.get(after.id);if(!prior||!walking.has(prior.phase))continue;const dx=after.position.x-prior.position.x,dy=after.position.y-prior.position.y;if(Math.hypot(dx,dy)<.000001)continue;vectorSamples++;seen.add(prior.phase);assert.equal(after.facing,facingForMovement(prior.position,after.position,prior.facing),prior.phase);}}};
+ observe(17,30000);c.setSnapshot({roomId:'r',agents:[parent('left','development'),local,task]});observe(17,20000);
+ assert.equal(vectorSamples>0,true);for(const phase of walking)assert.equal(seen.has(phase),true,phase);
 });
 
 test('latest intent interrupts contact turning and leaves only after exit heading is established',()=>{
  const c=createOfficeAnimationController();c.setSnapshot({roomId:'r',agents:[parent()]});c.setSnapshot({roomId:'r',agents:[parent('running','development')]});
  for(let elapsed=0;elapsed<10000&&current(c,'pilot-parent').phase!=='seatAligning';elapsed+=10)c.tick(10);
  const contact=structuredClone(current(c,'pilot-parent').position);assert.deepEqual(contact,DEVELOPMENT_PILOT_LAYOUT.developmentContact);c.setSnapshot({roomId:'r',agents:[parent('completed','development')]});assert.equal(current(c,'pilot-parent').phase,'exitAligning');c.setSnapshot({roomId:'r',agents:[parent('left','development')]});assert.equal(current(c,'pilot-parent').phase,'exitAligning');c.tick(1000);const actor=current(c,'pilot-parent');assert.equal(actor.phase,'leavingSeat');assert.equal(actor.facing,'front-right');assert.deepEqual(actor.position,contact);
+});
+
+test('running development resumes safely after an outbound contact turn or withdrawal',()=>{
+ for(const interruptedPhase of ['exitAligning','leavingSeat']){const c=createOfficeAnimationController();c.setSnapshot({roomId:'r',agents:[parent('running','development')]});run(c);assert.equal(current(c,'pilot-parent').phase,'working');c.setSnapshot({roomId:'r',agents:[parent('completed','development')]});for(let elapsed=0;elapsed<4000&&current(c,'pilot-parent').phase!==interruptedPhase;elapsed+=10)c.tick(10);if(interruptedPhase==='leavingSeat')c.tick(100);const before=structuredClone(current(c,'pilot-parent'));assert.equal(before.phase,interruptedPhase);c.setSnapshot({roomId:'r',agents:[parent('running','development')]});assert.equal(current(c,'pilot-parent').phase,interruptedPhase);assert.deepEqual(current(c,'pilot-parent').position,before.position);for(let elapsed=0;elapsed<12000&&current(c,'pilot-parent').phase!=='working';elapsed+=20){c.tick(20);const actor=current(c,'pilot-parent');assert.ok(actor);assert.ok(actor.phase!=='hold'||canStand(actor.position));}assert.equal(current(c,'pilot-parent').phase,'working');assert.equal(current(c,'pilot-parent').seat,'development');}
 });
 
 test('a neutral helper completed at the doorway retires without inventing an empty route',()=>{
