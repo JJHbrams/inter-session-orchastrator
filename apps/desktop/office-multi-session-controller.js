@@ -21,7 +21,7 @@ export function createOfficeMultiSessionController(){
    if(destroyed)return;
    const nextRoom=snapshot.roomId??roomId;
    if(nextRoom!==roomId){roomId=nextRoom;time=0;rawById.clear();updatedAt.clear();for(const controller of controllers.values())controller.setRoom(nextRoom);}
-   const incoming=(snapshot.agents||[]).filter(a=>a&&a.id&&a.role!=='chair').map(a=>{const value=timestamp(a.updatedAt),previous=updatedAt.get(a.id);if(value===null)return a;if(previous!==undefined&&value<previous)return rawById.get(configFor(a)?.id)||rawById.get(a.id)||a;updatedAt.set(a.id,value);return a;});
+   const incoming=(snapshot.agents||[]).filter(a=>a&&a.id&&a.role!=='chair').map(a=>{const identity=configFor(a)?.id||a.id,value=timestamp(a.updatedAt),previous=updatedAt.get(identity);if(value===null)return a;if(previous!==undefined&&value<previous)return rawById.get(identity)||rawById.get(a.id)||a;updatedAt.set(identity,value);return a;});
    const parents=incoming.filter(a=>a.kind==='session'&&!a.parentId).map(a=>[a,configFor(a)]).filter(([,config])=>config);
    const groups=parents.map(([raw,config])=>({raw,config,agents:[]}));
    const byParent=new Map(groups.flatMap(group=>[[group.raw.id,group],[group.raw.sessionId,group]].filter(([id])=>id)));

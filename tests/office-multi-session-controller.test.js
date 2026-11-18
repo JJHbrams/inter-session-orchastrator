@@ -24,5 +24,5 @@ test('exported reserved stops are walkable and parent completion keeps each meet
 
 test('canonical session aliases retain children and stale ISO polls cannot roll a parent back',()=>{
  const c=createOfficeMultiSessionController(),parent={...MULTI_SESSION_FIXTURE.parents[0],id:'runtime-a',sessionId:'p1',state:'completed',updatedAt:'2026-11-18T10:00:00.000Z'},child={...MULTI_SESSION_FIXTURE.helpers[0],kind:'subagent',role:'helper',parentId:'p1',state:'running',updatedAt:'2026-11-18T10:00:00.000Z'};
- c.setSnapshot({roomId:'r',agents:[parent,child]});assert.ok(c.getState().actors.some(a=>a.id===child.id));c.setSnapshot({roomId:'r',agents:[{...parent,state:'running',updatedAt:'2026-11-18T09:00:00.000Z'},child]});assert.equal(c.getState().actors.find(a=>a.id==='p1').observedState,'completed');
+ c.setSnapshot({roomId:'r',agents:[parent,child]});assert.ok(c.getState().actors.some(a=>a.id===child.id));c.setSnapshot({roomId:'r',agents:[{...parent,id:'runtime-b',state:'running',updatedAt:'2026-11-18T09:00:00.000Z'},child]});assert.equal(c.getState().actors.find(a=>a.id==='p1').observedState,'completed');
 });
