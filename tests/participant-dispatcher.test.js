@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Store } from '../services/coordinator/store.js';
 import { ParticipantDispatcher } from '../services/coordinator/participant-dispatcher.js';
 import { createOrcaParticipantAdapter } from '../adapters/orca/index.js';
@@ -222,7 +223,13 @@ test('actual dispatcher wires the same native identity into two distinct room in
    assert.ok(prompts[i].startsWith('Room '+rows[i].room_id+', request '+rows[i].request_id+'.'));
    assert.match(prompts[i],/existing codex\/native; per-room config is expected/);
    assert.ok(prompts[i].includes('ownIdentity'));assert.doesNotMatch(prompts[i],/[\r\n]/);
-   assert.ok(prompts[i].length<900);
+   // A source snapshot may have longer absolute executable paths than an installed app.
+   // Keep the protocol itself short without making the budget depend on the build directory.
+   const quoted=value=>"'"+String(value).replaceAll("'","''")+"'";
+   const helper=fileURLToPath(new URL('../packages/mcp/participant.js',import.meta.url));
+   assert.ok(prompts[i].includes(quoted(process.execPath)));assert.ok(prompts[i].includes(quoted(helper)));
+   const protocol=prompts[i].replaceAll(quoted(process.execPath),"'node.exe'").replaceAll(quoted(helper),"'participant.js'");
+   assert.ok(protocol.length<700,'wake protocol must stay compact independently of absolute paths');
   }
   assert.notEqual(prompts[0],prompts[1]);
  }finally{f.store.db.close();rmSync(dir,{recursive:true,force:true});}
