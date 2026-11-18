@@ -5,7 +5,7 @@ import {MEETING_SEAT_FRAMES} from './office-seat-frames.js';
 import {OFFICE_ACTION_ASSETS, OFFICE_ACTION_GEOMETRY} from './office-action-frames.js';
 import {COMPOSITE_DIRECTIONS, OFFICE_COMPOSITE_ASSETS} from './office-composite-frames.js';
 import {createOfficeDevelopmentSprite} from './office-development-sprites.js';
-import {canonicalActor, canonicalAtlasUrls, isCanonicalClaude, isCanonicalMeetingSeat} from './office-production-animation.js';
+import {canonicalActor, canonicalAtlasUrls, helperReservations, isCanonicalClaude, isCanonicalMeetingSeat} from './office-production-animation.js';
 import {createOfficePilotObjectLayers} from './office-pilot-object-layers.js';
 import {OFFICE_PILOT_OBJECT_ASSETS} from './office-pilot-object-assets.js';
 
@@ -284,7 +284,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
  const resize=()=>{if(resizeFrame||destroyed)return;const view=document.defaultView;resizeFrame=view?.requestAnimationFrame?.(()=>{resizeFrame=0;resizeNow()})||0;if(!resizeFrame)resizeNow()};
  const paint=async expected=>{
   if(!started||destroyed||expected!==revision)return;
-  const active=(snapshot.agents||[]).filter(a=>a.state!=='left'),agents=[...active.filter(a=>a.kind!=='subagent'),...active.filter(a=>a.kind==='subagent')].slice(0,25),layout=meetingLayout(agents),supportPlaces=supportLayout(agents,meetingReservations(agents)),shown=new Set(),slots=new Map(),stationSlots=new Map(),stationCounts=new Map(),anchors={...OFFICE_ANCHORS,...(snapshot.anchors||{})};
+  const active=(snapshot.agents||[]).filter(a=>a.state!=='left'),agents=[...active.filter(a=>a.kind!=='subagent'),...active.filter(a=>a.kind==='subagent')].slice(0,25),layout=meetingLayout(agents),supportPlaces=supportLayout(agents,meetingReservations(agents)),helperPlaces=helperReservations(agents),shown=new Set(),slots=new Map(),stationSlots=new Map(),stationCounts=new Map(),anchors={...OFFICE_ANCHORS,...(snapshot.anchors||{})};
   const parents=new Map(agents.filter(a=>a.kind!=='subagent').map(a=>[a.id,a])),childLabels=new Map(),childCounts=new Map();
   for(const child of agents.filter(a=>a.kind==='subagent').sort((a,b)=>String(a.parentId).localeCompare(String(b.parentId))||String(a.id).localeCompare(String(b.id)))){const n=(childCounts.get(child.parentId)||0)+1;childCounts.set(child.parentId,n);childLabels.set(child.id,`${parents.get(child.parentId)?.label||'보조'}·${n}`)}
   for(const agent of agents.filter(a=>!layout.has(a.id)&&a.state==='running'&&['library','development','server'].includes(a.zone)).sort((a,b)=>((a.kind==='subagent'||a.parentId?1:0)-(b.kind==='subagent'||b.parentId?1:0))||String(a.id).localeCompare(String(b.id)))){const index=stationCounts.get(agent.zone)||0;stationSlots.set(agent.id,index);stationCounts.set(agent.zone,index+1)}
@@ -292,12 +292,12 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   for(const agent of agents){
    if(expected!==revision)return;
    const old=retired.get(agent.id);if(retired.has(agent.id)&&old===agent.updatedAt&&TERMINAL.has(agent.state))continue;if(old&&!TERMINAL.has(agent.state))retired.delete(agent.id);shown.add(agent.id);
-   const requestedSeat=layout.get(agent.id)||null,seat=requestedSeat?.seat===false?null:requestedSeat,support=supportPlaces.get(agent.id)||(requestedSeat?.seat===false?requestedSeat:null),zone=TERMINAL.has(agent.state)&&agent.kind==='subagent'?'door':ATTENTION.has(agent.state)?'table':agent.zone||'table',i=slots.get(zone)||0;slots.set(zone,i+1);
+   const requestedSeat=layout.get(agent.id)||null,seat=requestedSeat?.seat===false?null:requestedSeat,helper=helperPlaces.get(agent.id),support=helper?.target||supportPlaces.get(agent.id)||(requestedSeat?.seat===false?requestedSeat:null),zone=TERMINAL.has(agent.state)&&agent.kind==='subagent'?'door':ATTENTION.has(agent.state)?'table':helper?.target?.zone||agent.zone||'table',i=slots.get(zone)||0;slots.set(zone,i+1);
    const station=!seat&&agent.state==='running'&&['library','development','server'].includes(zone)?stationSpot(agent,stationSlots.get(agent.id)||0,anchors):null;
    const stationSeat=station?.seat===false?null:station,target=seat||station||support||spot(agent,i,anchors);
    let r=records.get(agent.id);const entering=!r;if(!r){if(TERMINAL.has(agent.state)&&agent.kind==='subagent'){retired.set(agent.id,agent.updatedAt||'');continue}r=create(agent,target,snapshotBeforeReady&&!!target&&roomContains(target,0)&&(!!seat||!!stationSeat||canStand(target)))}
    const previousSeat=r.displaySeat||r.displayStation;
-   r.agent=agent;r.seat=seat;r.station=station;r.support=support;r.displayLabel=childLabels.get(agent.id)||agent.label||'세션';r.node._agent=agent;r.label.textContent=r.displayLabel;r.node.title=`${r.displayLabel} · ${brief(agent)}`;r.detail.textContent=brief(agent);
+   r.agent=agent;r.seat=seat;r.station=station;r.support=support;r.helperStage=helper?.stage||'';r.displayLabel=childLabels.get(agent.id)||agent.label||'세션';r.node._agent=agent;r.label.textContent=r.displayLabel;r.node.title=`${r.displayLabel} · ${brief(agent)}`;r.detail.textContent=brief(agent);
    r.node.dataset.state=agent.state;r.node.dataset.kind=agent.kind;r.node.dataset.parentId=agent.parentId||'';r.node.dataset.provider=agent.provider||'';r.node.classList.toggle('office-child',agent.kind==='subagent');r.node.classList.toggle('office-overflow',!!support?.meetingOverflow);r.node.classList.toggle('office-working',agent.state==='running');r.node.classList.toggle('office-attention',ATTENTION.has(agent.state));
    r.node.setAttribute('aria-label',`${agent.label||'이름 없는 세션'} · ${brief(agent)}`);
    if(!r.texture){try{const base=await tex(agent);if(destroyed||expected!==revision||records.get(agent.id)!==r)return;r.texture=base;parts(r);place(r)}catch(e){status(e)}}
