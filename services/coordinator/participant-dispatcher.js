@@ -111,7 +111,7 @@ export class ParticipantDispatcher {
     try {
     const prior = this.store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(row.id);
     if (prior) return this.observe(row, prior);
-    let readiness = await this.adapter.preflight(row, row, { confirmedComposer, completedPrompts:this.completedPrompts(row) });
+    let readiness = await this.adapter.preflight(row, row, { confirmedComposer, allowDreyPeer:row.live_peer_eligible===1, completedPrompts:this.completedPrompts(row) });
     if(nativeChat(row)&&readiness.reasonCode==='identity_changed'&&this.adapter.reconnect){
       const verified=await this.adapter.reconnect(row,row);
       if(verified?.verified){
@@ -142,7 +142,7 @@ export class ParticipantDispatcher {
     try{this.debates?.reactive?.beforeParticipantDelivery(row,record.host_request_id);}
     catch(error){return this.notSent(row,record,error.message);}
     try {
-      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { confirmedComposer, completedPrompts:this.completedPrompts(row), receipt:JSON.parse(record.receipt_json||'null'), onPrepared:receipt=>{this.store.dispatchEligibility(row.id);this.persistReceipt(record,receipt);} });
+      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { confirmedComposer, allowDreyPeer:row.live_peer_eligible===1, completedPrompts:this.completedPrompts(row), receipt:JSON.parse(record.receipt_json||'null'), onPrepared:receipt=>{this.store.dispatchEligibility(row.id);this.persistReceipt(record,receipt);} });
       if(nativeChat(row)||claudeDirect(row)) return this.nativeResult(row,record,{...result,initialSend:true});
       if (!result.ok){if(!result.receipt)return this.notSent(row,record,result.reason);return this.record(row,record,'unknown',result.reason,result.receipt);}
       const kind = result.stage === 'turn_started' ? 'turn_started' : 'host_receipt';
@@ -272,6 +272,11 @@ export class ParticipantDispatcher {
       if (!eligible) return { deliveryId, state: 'queued', message: 'delivery is not currently eligible for automatic input' };
       if (composerConfirmation) return this.dispatch(eligible, { confirmedComposer });
       if (nativeChat(eligible)) return this.dispatch(eligible);
+      if (claudeDirect(eligible) && eligible.kind === 'followup') {
+        // Old deliveries keep their original automatic route until this request is explicitly checked.
+        this.store.db.prepare("UPDATE deliveries SET live_peer_eligible=1 WHERE id=? AND state='queued'").run(deliveryId);
+        return this.dispatch({...eligible,live_peer_eligible:1});
+      }
       const readiness = await this.adapter.preflight(eligible, eligible);
       if (readiness.reasonCode === 'draft_exists' && readiness.confirmedComposer) return { deliveryId, state: 'queued', message: readiness.reason, composerConfirmation: this.confirmation(eligible, readiness.confirmedComposer) };
       return readiness.ok ? this.dispatch(eligible) : { deliveryId, state: 'queued', message: readiness.reason };

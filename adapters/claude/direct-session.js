@@ -5,6 +5,7 @@ import {homedir} from 'node:os';
 import {join, resolve, isAbsolute} from 'node:path';
 import {spawn} from 'node:child_process';
 import {ClaudeSessionLease, createProcessInspector} from './session-lease.js';
+import {createDreyPeerTransport} from './drey-peer.js';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -84,6 +85,7 @@ export function createClaudeOwnershipGuard({configDirectory, processInspector}) 
   async function check(input, own=null) {
     let entries;
     try { entries = await rows(); } catch { return refusal('native_owner_unverified'); }
+    let externalOwner = null;
     for (const entry of entries) {
       const pid = Number(entry.name.slice(0,-5));
       let row, info;
@@ -110,9 +112,10 @@ export function createClaudeOwnershipGuard({configDirectory, processInspector}) 
       if (String(row.procStart) !== String(actual.start)) continue;
       if (own && own.pid === pid && String(own.start) === String(actual.start) &&
           normalize(row.cwd) === normalize(input.cwd)) continue;
-      return refusal('native_session_busy', {owner:{pid, status:row.status || 'unknown'}});
+      if (externalOwner) return refusal('native_owner_unverified');
+      externalOwner = {pid, start:String(actual.start), status:row.status || 'unknown'};
     }
-    return {ok:true};
+    return externalOwner ? refusal('native_session_busy', {owner:externalOwner}) : {ok:true};
   }
   return {check, ownRegistration};
 }
@@ -126,6 +129,7 @@ export function createClaudeSessionAdapter({
   journalRoot = null,
   catalog = null,
   ownershipGuard = null,
+  dreyPeerTransport = null,
   environment = process.env,
   startupTimeoutMs = 20000,
   pollIntervalMs = 100,
@@ -136,6 +140,7 @@ export function createClaudeSessionAdapter({
   journalRoot = resolve(journalRoot || join(configDirectory,'session-rooms-journal'));
   const leases = lease || new ClaudeSessionLease({configDirectory,processInspector});
   const guard = ownershipGuard || createClaudeOwnershipGuard({configDirectory,processInspector});
+  const dreyPeer = dreyPeerTransport || createDreyPeerTransport({configDirectory});
   const jobs = new Map();
   const journalPath = operation => {
     if (!uuid.test(operation || '')) throw Error('invalid direct operation ID');
@@ -163,13 +168,81 @@ export function createClaudeSessionAdapter({
     } catch { valid = false; }
     return valid ? bindingFor(value) : refusal('identity_changed');
   }
-  async function preflight(binding, session) {
+  async function preflight(binding, session, {allowDreyPeer=false}={}) {
     if (!identity(binding,session)) return refusal('identity_changed');
     const verified = await verify({...binding,nativeId:nativeId(binding)});
     if (!verified.verified || binding.handle !== verified.handle || binding.incarnation !== verified.incarnation)
       return refusal('identity_changed');
-    try { return await guard.check(verified); } catch { return refusal('native_owner_unverified'); }
+    try {
+      const readiness = await guard.check(verified);
+      const owner = readiness.owner;
+      if (allowDreyPeer && readiness.reasonCode === 'native_session_busy' && owner?.status === 'idle') {
+        const peer = await dreyPeer.prepare(verified,owner);
+        if (peer.ok) return {ok:true,peerPlan:peer.plan,peerOwner:owner};
+      }
+      return readiness;
+    } catch { return refusal('native_owner_unverified'); }
   }
+
+  async function observeDreyPeer(journal, prompt) {
+    const {receipt,peerPlan} = journal;
+    let reply = journal.status === 'completed' ? journal.reply : null;
+    if (!reply) {
+      const result = await dreyPeer.observe(peerPlan,prompt,receipt.operationId);
+      if (result.stage === 'turn_started') return {ok:true,stage:'turn_started',receipt};
+      if (result.stage !== 'reply') {
+        return fail('drey_reply_unconfirmed',
+          result.reason || journal.submissionNote || '원래 Drey 대화에서 이 요청의 수신 및 응답 기록을 확인하고 있어.',
+          {receipt,stage:'unknown'});
+      }
+      reply = result.reply;
+      if (reply?.turnId !== receipt.operationId || !reply.body?.trim()) {
+        return refusal('journal_result_unknown',{receipt,stage:'unknown'});
+      }
+      await atomicJson(journalPath(receipt.operationId),{
+        ...journal,status:'completed',confirmedSessionId:receipt.nativeId,reply,updatedAt:new Date().toISOString()
+      });
+    }
+    await leases.reconcilePeer(receipt.nativeId.toLowerCase(),{
+      token:receipt.leaseToken,operationId:receipt.operationId
+    }).catch(()=>{});
+    return {ok:true,stage:'reply',receipt,reply};
+  }
+
+  async function sendDreyPeer(peerPlan, prompt, receipt, held, onPrepared) {
+    const filename = journalPath(receipt.operationId);
+    const journal = {version:1,method:'drey-peer',status:'peer_pending',receipt,peerPlan,createdAt:new Date().toISOString()};
+    const notWritten = async reason => {
+      // Durably distinguish pre-input refusal from a possibly admitted operation.
+      await atomicJson(filename,{...journal,status:'not_recorded',reason});
+      const closed = await leases.update(held,{phase:'closed'});
+      await leases.release(closed);
+      return {ok:false,notRecorded:true,receipt,reason};
+    };
+    try {
+      await mkdir(journalRoot,{recursive:true});
+      await atomicJson(filename,journal);
+      await onPrepared?.(receipt);
+      held = await leases.update(held,{phase:'peer_pending',operationId:receipt.operationId});
+    } catch {
+      try {
+        return await notWritten('Drey 요청을 쓰기 전에 준비가 중단됐어.');
+      } catch {
+        const closed = await leases.update(held,{phase:'closed'});
+        await leases.release(closed);
+        throw Error('Drey 요청의 준비 상태를 저장하지 못했어.');
+      }
+    }
+    // A failure during or after pipe writing is observed only. Never call the resume path.
+    const result = await dreyPeer.send(peerPlan,prompt,receipt.operationId);
+    if (result.state === 'not_written') return notWritten(result.reason || 'Drey 입력 전 연결이 바뀌었어.');
+    if (result.state === 'unknown' && result.reason) {
+      journal.submissionNote = result.reason;
+      await atomicJson(filename,journal);
+    }
+    return observeDreyPeer(journal,prompt);
+  }
+
   async function readJournal(receipt, requestId, prompt, binding, session) {
     if (!identity(binding,session) || receipt?.transport !== 'claude-direct' ||
         receipt.requestId !== requestId || receipt.nativeId !== nativeId(session) ||
@@ -179,6 +252,9 @@ export function createClaudeSessionAdapter({
     try { journal = await readJson(journalPath(receipt.operationId)); }
     catch { return refusal('journal_result_unknown',{receipt}); }
     if (!matchesReceipt(receipt,journal.receipt)) return fail('direct_receipt_changed','Claude 전송 근거가 원래 요청과 달라.',{receipt});
+    if (journal.method === 'drey-peer' && journal.status !== 'not_recorded') {
+      return observeDreyPeer(journal,prompt);
+    }
     if (journal.status === 'completed' && journal.closeCode === 0 && journal.confirmedSessionId === nativeId(session) &&
         journal.reply?.body?.trim()) {
       // A coordinator may die between saving the closed result and releasing its lease.
@@ -199,11 +275,11 @@ export function createClaudeSessionAdapter({
     }
     return refusal('journal_result_unknown',{receipt:journal.receipt,stage:'unknown'});
   }
-  async function send(binding,session,prompt,requestId,{observeOnly=false,receipt=null,onPrepared=null}={}) {
+  async function send(binding,session,prompt,requestId,{observeOnly=false,receipt=null,onPrepared=null,allowDreyPeer=false}={}) {
     if (observeOnly) return readJournal(receipt,requestId,prompt,binding,session);
     // A durable receipt can only be observed, never used as permission to create another process.
     if (receipt) return readJournal(receipt,requestId,prompt,binding,session);
-    const ready = await preflight(binding,session);
+    const ready = await preflight(binding,session,{allowDreyPeer});
     if (!ready.ok) return ready;
     let held;
     try { held = await leases.acquire(nativeId(binding).toLowerCase()); }
@@ -213,13 +289,26 @@ export function createClaudeSessionAdapter({
       held = await leases.update(held,{phase:'closed'});
       await leases.release(held);
     };
-    const checked = await guard.check({...binding,nativeId:nativeId(binding)});
-    if (!checked.ok) { await releaseBeforeSpawn(); return checked; }
+    let checked;
+    try { checked = await guard.check({...binding,nativeId:nativeId(binding)}); }
+    catch { await releaseBeforeSpawn(); return refusal('native_owner_unverified'); }
+    if (ready.peerPlan) {
+      const owner = checked.owner;
+      if (checked.reasonCode !== 'native_session_busy' || owner?.pid !== ready.peerOwner.pid ||
+          owner?.start !== ready.peerOwner.start || owner?.status !== 'idle') {
+        await releaseBeforeSpawn();
+        return checked.ok ? refusal('native_owner_unverified') : checked;
+      }
+    } else if (!checked.ok) {
+      await releaseBeforeSpawn();
+      return checked;
+    }
     const operationId = randomUUID();
     const prepared = {
       transport:'claude-direct',requestId,operationId,nativeId:nativeId(binding),cwd:binding.cwd,
       payloadFingerprint:hash(prompt),leaseToken:held.token
     };
+    if (ready.peerPlan) return sendDreyPeer(ready.peerPlan,prompt,prepared,held,onPrepared);
     let journal = {version:1,status:'prepared',receipt:prepared,createdAt:new Date().toISOString()};
     let queue = Promise.resolve();
     const persist = patch => {

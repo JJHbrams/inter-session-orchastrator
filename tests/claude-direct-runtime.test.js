@@ -9,9 +9,9 @@ import {createCoordinator} from '../services/coordinator/server.js';
 const identity={provider:'claude',host:'orca/local',nativeId:'original-claude',cwd:'C:/project',profile:'default'};
 const directBinding={...identity,mode:'resume',ownership:'borrowed',handle:identity.nativeId,incarnation:'claude-direct:stable',verified:true,capabilities:{transport:'claude-direct',automaticInput:true,followup:true,steer:false,rawInspect:false,mcpPull:false}};
 
-async function fixture(t){
+async function fixture(t,{requireLiveOptIn=false}={}){
  const directory=await mkdtemp(join(tmpdir(),'claude-direct-runtime-')),calls=[];
- const direct={async verify(input){calls.push(['verify',input]);return {...directBinding};},async preflight(){calls.push(['preflight']);return {ok:true};},async send(_binding,_session,prompt,requestId,{observeOnly=false,receipt,onPrepared}={}){calls.push([observeOnly?'observe':'send',prompt]);const saved=receipt||{transport:'claude-direct',requestId,operationId:'operation-1',nativeId:identity.nativeId,cwd:identity.cwd,payloadFingerprint:createHash('sha256').update(prompt).digest('hex'),leaseToken:'lease-1'};if(observeOnly)return {ok:true,receipt:saved,reply:{body:'Recovered direct response',turnId:'operation-1',itemIds:['result-1']}};await onPrepared(saved);return {ok:true,receipt:saved,reply:{body:'Direct original-session response',turnId:'operation-1',itemIds:['result-1']}};}};
+ const direct={async verify(input){calls.push(['verify',input]);return {...directBinding};},async preflight(_binding,_session,{allowDreyPeer}={}){calls.push(['preflight',allowDreyPeer]);return requireLiveOptIn&&!allowDreyPeer?{ok:false,reasonCode:'native_session_busy',reason:'waiting for existing owner'}:{ok:true};},async send(_binding,_session,prompt,requestId,{observeOnly=false,receipt,onPrepared}={}){calls.push([observeOnly?'observe':'send',prompt]);const saved=receipt||{transport:'claude-direct',requestId,operationId:'operation-1',nativeId:identity.nativeId,cwd:identity.cwd,payloadFingerprint:createHash('sha256').update(prompt).digest('hex'),leaseToken:'lease-1'};if(observeOnly)return {ok:true,receipt:saved,reply:{body:'Recovered direct response',turnId:'operation-1',itemIds:['result-1']}};await onPrepared(saved);return {ok:true,receipt:saved,reply:{body:'Direct original-session response',turnId:'operation-1',itemIds:['result-1']}};}};
  const native={discover:async()=>{calls.push(['orca-discover']);return {sessions:[],errors:[]};},preflight(){throw Error('Orca must not receive direct Claude');},send(){throw Error('Orca must not receive direct Claude');}};
  const runtime=createCoordinator({port:0,dbPath:join(directory,'rooms.sqlite'),knowledgeRoot:join(directory,'knowledge'),scheduler:false,directAdapter:direct,nativeChatAdapter:native,participantAdapter:{preflight(){throw Error('terminal must not receive direct Claude');},send(){throw Error('terminal must not receive direct Claude');}},log:{error(){}}});
  t.after(async()=>{await runtime.close();await rm(directory,{recursive:true,force:true});});
@@ -43,4 +43,31 @@ test('runtime tick automatically migrates only an idle borrowed Claude participa
  const f=await fixture(t),old=f.runtime.store.registerSession({...identity,mode:'live_attach',ownership:'borrowed',handle:'legacy-handle',incarnation:'legacy:1',verified:true,policyRevision:'kept-policy',capabilities:{transport:'orca-native-chat',automaticInput:false,followup:true}}),room=f.runtime.store.createRoom('Automatic migration'),member=f.runtime.store.join(room.id,old.session.id,false),delivery=f.runtime.store.post({roomId:room.id,body:'Queued before migration',kind:'followup',targets:[member.id]}).deliveries[0];
  await f.runtime.tick();const active=f.runtime.store.db.prepare('SELECT * FROM bindings WHERE session_id=? AND active=1').get(old.session.id);
  assert.equal(active.mode,'resume');assert.equal(JSON.parse(active.capabilities).automaticInput,false);assert.equal(f.runtime.store.db.prepare('SELECT binding_id,request_id FROM deliveries WHERE id=?').get(delivery.id).binding_id,active.id);assert.equal(f.runtime.store.db.prepare('SELECT request_id FROM deliveries WHERE id=?').get(delivery.id).request_id,delivery.request_id);
+});
+
+
+test('new live calls send while previously queued calls require their own explicit status check',async t=>{
+ const f=await fixture(t,{requireLiveOptIn:true});
+ const registered=await (await f.post('api/sessions/claude-direct',{...identity,automaticInput:true})).json();
+ const store=f.runtime.store,room=store.createRoom('Open Claude participant'),member=store.join(room.id,registered.session.id,false);
+ const post=body=>store.post({roomId:room.id,body,kind:'followup',targets:[member.id]}).deliveries[0];
+ const old=post('A request saved before the upgrade');
+ const untouched=post('Another request saved before the upgrade');
+ store.db.prepare('UPDATE deliveries SET live_peer_eligible=0 WHERE id IN (?,?)').run(old.id,untouched.id);
+ const fresh=post('A request submitted with the current call action');
+ await f.runtime.participants.tick();
+ const state=id=>store.db.prepare('SELECT state FROM deliveries WHERE id=?').get(id).state;
+ assert.equal(state(fresh.id),'completed');
+ assert.equal(state(old.id),'queued');
+ assert.equal(state(untouched.id),'queued');
+ assert.equal(f.calls.filter(x=>x[0]==='send').length,1);
+ const rechecked=await f.post('api/rooms/'+room.id+'/deliveries/'+old.id+'/retry',{});
+ assert.equal(rechecked.status,200);
+ assert.equal((await rechecked.json()).state,'completed');
+ assert.equal(state(untouched.id),'queued');
+ assert.equal(f.calls.filter(x=>x[0]==='send').length,2);
+ const roomState=store.room(room.id);
+ const reply=roomState.messages.find(message=>message.reply_request_id===old.request_id);
+ assert.equal(reply?.reply_to,old.message_id);
+ assert.equal(reply?.sender_session_id,registered.session.id);
 });

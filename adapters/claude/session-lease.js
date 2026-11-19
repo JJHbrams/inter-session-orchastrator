@@ -27,6 +27,18 @@ export class ClaudeSessionLease {
  async tombstone(path,sessionId,current,accept){const tombstone=join(this.root,`.reclaimed-${digest(sessionId)}-${randomUUID()}`);try{await rename(path,tombstone);}catch{return false;}const moved=await this.state(tombstone);if(!moved||moved.token!==current.token||!accept(moved)){try{await rename(tombstone,path);}catch{}return false;}await rm(tombstone,{recursive:true,force:true});return true;}
  async contend(sessionId,path){const gate=`${path}.reclaim`;try{await mkdir(gate);}catch{return {ok:false,reasonCode:'session_lease_held'};}try{const current=await this.state(path);if(!current||current.sessionId!==sessionId||!current.owner?.pid||!current.owner?.start)return {ok:false,reasonCode:'session_lease_held'};const acquired=current.phase==='acquired'&&!current.childPid&&!current.childStart&&await this.dead(current.owner);const closed=current.phase==='closed'&&await this.dead(current.owner)&&await this.dead({pid:current.childPid,start:current.childStart});if(!acquired&&!closed)return {ok:false,reasonCode:'session_lease_held',owner:current};if(!await this.tombstone(path,sessionId,current,moved=>moved.phase===current.phase))return {ok:false,reasonCode:'session_lease_held'};return this.acquire(sessionId);}finally{await rm(gate,{recursive:true,force:true});}}
  async reconcileCompleted(sessionId,{token,operationId,child}={}){const path=this.path(sessionId),gate=`${path}.reclaim`;if(!token||!operationId||!child?.pid||!child?.start)return false;try{await mkdir(gate);}catch{return false;}try{const current=await this.state(path);if(!current||current.token!==token||current.operationId!==operationId||!['launching','running','unknown','closed'].includes(current.phase)||String(current.childPid)!==String(child.pid)||String(current.childStart)!==String(child.start))return false;if(!await this.dead(current.owner)||!await this.dead(child))return false;return this.tombstone(path,sessionId,current,moved=>moved.token===token&&moved.operationId===operationId&&String(moved.childPid)===String(child.pid)&&String(moved.childStart)===String(child.start));}finally{await rm(gate,{recursive:true,force:true});}}
+ // A peer is never our child. The caller has durably established a completed reply.
+ async reconcilePeer(sessionId,{token,operationId}={}){
+   if(!token||!operationId)return false;
+   const path=this.path(sessionId),gate=path+'.reclaim';
+   const matches=value=>value?.sessionId===sessionId&&value.token===token&&
+     value.operationId===operationId&&value.phase==='peer_pending'&&!value.childPid&&!value.childStart;
+   try{await mkdir(gate);}catch{return false;}
+   try{
+     const current=await this.state(path);
+     return matches(current)&&await this.tombstone(path,sessionId,current,matches);
+   }finally{await rm(gate,{recursive:true,force:true});}
+ }
  async update(lease,patch){const current=await this.state(lease.path);if(!current||current.token!==lease.token)throw Error('lease ownership changed');const next={...current,...patch};await atomic(this.file(lease.path),next);return {...lease,...next};}
  async release(lease){const current=await this.state(lease.path);if(!current||current.token!==lease.token||current.phase!=='closed')return false;if(current.childPid){let child;try{child=await this.processInspector.inspect(current.childPid);}catch{return false;}if(child&&String(child.start)===String(current.childStart))return false;}await rm(lease.path,{recursive:true,force:true});return true;}
 }
