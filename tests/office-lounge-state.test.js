@@ -6,21 +6,21 @@ const member = (id, state = 'idle', extra = {}) => ({id, kind: 'session', role: 
 const chair = (state = 'idle', extra = {}) => member('chair', state, {role: 'chair', ...extra});
 const snapshot = (agents, roomId = 'room-a') => ({roomId, agents});
 
-test('two stable sofa seats appear only after 120 seconds of uninterrupted quiet passive participation', () => {
+test('three stable sofa seats appear only after 120 seconds of uninterrupted quiet passive participation', () => {
  const lounge = createLoungeState(), people = [member('bravo'), member('alpha'), member('charlie')];
  assert.deepEqual([...lounge.update(snapshot(people), 0).seats], []);
  assert.equal(lounge.update(snapshot([...people].reverse()), 119999).nextDeadline, 120000);
  const ready = lounge.update(snapshot([...people].reverse()), 120000);
- assert.deepEqual([...ready.seats], [['alpha', 0], ['bravo', 1]]);
+ assert.deepEqual([...ready.seats], [['alpha', 0], ['bravo', 1], ['charlie', 2]]);
  assert.equal(ready.nextDeadline, null);
- assert.deepEqual([...lounge.update(snapshot(people), 121000).seats], [['alpha', 0], ['bravo', 1]]);
+ assert.deepEqual([...lounge.update(snapshot(people), 121000).seats], [['alpha', 0], ['bravo', 1], ['charlie', 2]]);
 });
 
-test('chair and overflow never get sofa slots', () => {
+test('chair never gets a sofa slot', () => {
  const lounge = createLoungeState(), actors = [chair(), member('a'), member('b'), member('c')];
  lounge.update(snapshot(actors), 0);
  const result = lounge.update(snapshot(actors), 120000);
- assert.deepEqual([...result.seats], [['a', 0], ['b', 1]]);
+ assert.deepEqual([...result.seats], [['a', 0], ['b', 1], ['c', 2]]);
 });
 
 test('unrelated work only wakes its actor while the other passive participant remains on the sofa', () => {
@@ -95,4 +95,24 @@ test('unknown states and departures remove only their own seat without a ghost',
  assert.deepEqual([...lounge.update(snapshot([member('a'), member('b')]), 240001).seats], [['b', 1]]);
  assert.equal(lounge.update(snapshot([member('a'), member('b')]), 360001).seats.size, 2);
  assert.equal(lounge.update(snapshot([member('a')]), 360002).seats.size, 1);
+});
+
+test('a frozen unknown occupant reserves its sofa cushion from a floor participant', () => {
+ const lounge = createLoungeState(), people = [member('a'), member('b'), member('c'), member('d')];
+ lounge.update(snapshot(people), 0);
+ assert.deepEqual([...lounge.update(snapshot(people), 120000).seats], [['a', 0], ['b', 1], ['c', 2], ['d', 3]]);
+ const unknown = [member('a', 'unknown'), member('b'), member('c'), member('d')];
+ assert.deepEqual([...lounge.update(snapshot(unknown), 120001, new Set([0])).seats], [['b', 1], ['c', 2], ['d', 3]]);
+ assert.deepEqual([...lounge.update(snapshot(unknown), 180000, new Set([0])).seats], [['b', 1], ['c', 2], ['d', 3]]);
+ assert.deepEqual([...lounge.update(snapshot([member('b'), member('c'), member('d')]), 180001).seats], [['b', 1], ['c', 2], ['d', 0]]);
+});
+
+test('five resting participants keep stable floor indices and promote one when a sofa occupant leaves', () => {
+ const lounge = createLoungeState(), people = ['a', 'b', 'c', 'd', 'e'].map(id => member(id));
+ lounge.update(snapshot(people), 0);
+ assert.deepEqual([...lounge.update(snapshot(people), 120000).seats], [['a', 0], ['b', 1], ['c', 2], ['d', 3], ['e', 4]]);
+ assert.deepEqual([...lounge.update(snapshot([people[0], people[2], people[3], people[4]]), 120001).seats], [['a', 0], ['c', 2], ['d', 1], ['e', 4]]);
+ const joined = [people[0], people[2], people[3], people[4], member('f')];
+ assert.deepEqual([...lounge.update(snapshot(joined), 120002).seats], [['a', 0], ['c', 2], ['d', 1], ['e', 4]]);
+ assert.deepEqual([...lounge.update(snapshot(joined), 240002).seats], [['a', 0], ['c', 2], ['d', 1], ['e', 4], ['f', 3]]);
 });

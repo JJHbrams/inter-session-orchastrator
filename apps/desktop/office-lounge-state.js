@@ -38,7 +38,7 @@ export function createLoungeState({idleMs = 120000} = {}) {
   seats.clear();
  };
 
- const update = (snapshot = {}, nowMs = Date.now()) => {
+ const update = (snapshot = {}, nowMs = Date.now(), blockedSlots = new Set()) => {
   const rawNow = Number(nowMs);
   const now = Number.isFinite(rawNow) ? rawNow : Date.now();
   const nextRoom = snapshot?.roomId ?? null;
@@ -86,13 +86,23 @@ export function createLoungeState({idleMs = 120000} = {}) {
    quietSince !== null && effectiveNow >= quietSince + delay && effectiveNow >= passiveSince.get(id) + delay
   ));
   for (const id of seats.keys()) if (!ready.has(id)) seats.delete(id);
-  const assigned = new Set(seats.keys());
+  const blocked = new Set((blockedSlots && typeof blockedSlots[Symbol.iterator] === 'function' ? [...blockedSlots] : []).filter(slot => slot >= 0 && slot <= 2));
+  const occupied = () => new Set(seats.values());
+  const promote = () => {
+   for (const sofa of [0, 1, 2]) {
+    if (blocked.has(sofa) || occupied().has(sofa)) continue;
+    const floor = [...seats.entries()].filter(([, slot]) => slot >= 3).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))[0];
+    if (!floor) break;
+    seats.set(floor[0], sofa);
+   }
+  };
+  promote();
   for (const id of [...ready].sort()) {
-   if (assigned.has(id) || seats.size >= 2) continue;
-   const usedSlots = new Set(seats.values());
-   const slot = usedSlots.has(0) ? 1 : 0;
+   if (seats.has(id)) continue;
+   const used = occupied();
+   const sofa = [0, 1, 2].find(index => !blocked.has(index) && !used.has(index));
+   const slot = sofa === undefined ? (() => { let index = 3; while (used.has(index)) index++; return index; })() : sofa;
    seats.set(id, slot);
-   assigned.add(id);
   }
 
   const deadlines = [];
