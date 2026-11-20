@@ -5,6 +5,33 @@ export async function pixiSmokeInPage(){
  const result={officePixiReady:false,officeIdleAnimated:false,officePixiFrames:false,officeChairCrowned:false,officeChairFacingParticipants:false,officeSeatedParticipants:false,officeSceneTransitions:false,officeEntryAnimated:false,officeExitAnimated:false,officeWorkSeated:false,officeIdleRegistrationStable:false,officeWorkHeadScaleStable:false,officeFloorCollisionFree:false,officeObjectOcclusion:false,officeDockTransitions:false,officeCrownAnchored:false,officeObservedLayout:false,officeCanonicalProduction:false};
  result.officePixiReady=await until(()=>{const c=document.querySelector('#agentOffice canvas[data-renderer="pixi"]');return c?.dataset.ready==='true'&&c.width>0&&c.height>0});
  if(!result.officePixiReady)return result;
+ const office = document.querySelector('#agentOffice .agent-office');
+ const scene = office.querySelector('.office-scene');
+ const canvas = scene.querySelector('canvas');
+ const panel = office.closest('.workspace')?.querySelector('.session-panel');
+ const [cardsButton, sizeButton] = office.querySelectorAll('.office-controls button');
+ const readSize = () => ({
+  scene: scene.getBoundingClientRect().height,
+  canvas: canvas.getBoundingClientRect().height,
+ });
+ const cardsVisible = () => cardsButton.getAttribute('aria-pressed') === 'true' && !!panel?.getClientRects().length;
+ if (office.dataset.expanded === 'true') sizeButton.click();
+ cardsButton.click();
+ const compact = readSize();
+ sizeButton.click();
+ const grew = await until(() => {
+  const size = readSize();
+  return cardsVisible() && office.dataset.expanded === 'true' && size.scene > compact.scene && size.canvas > compact.canvas;
+ });
+ const expanded = readSize();
+ sizeButton.click();
+ const returned = await until(() => {
+  const size = readSize();
+  return cardsVisible() && office.dataset.expanded === 'false' && size.scene === compact.scene && size.canvas === compact.canvas;
+ });
+ cardsButton.click();
+ if (!grew || !returned) throw new Error('SMOKE_OFFICE_CARD_SIZE');
+ result.officeCardSize = {compact, expanded};
  let probe,host,monitorTimer;const runtimeErrors=[];const runtimeError=e=>runtimeErrors.push(String(e.message||e.reason||e));window.addEventListener('error',runtimeError);
  try{
   const {createOfficePixiScene}=await import('/office-pixi-scene.js');
