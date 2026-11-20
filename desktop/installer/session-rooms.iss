@@ -20,7 +20,10 @@ AppName=Session Rooms
 AppVersion={#AppVersion}
 AppPublisher=Session Rooms
 DefaultDirName={localappdata}\Programs\Session Rooms
-DisableDirPage=no
+; Keep an existing installation and its shortcuts at the registered location.
+UsePreviousAppDir=yes
+DisableDirPage=auto
+UsePreviousTasks=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
