@@ -20,7 +20,7 @@ const handoffs=Object.freeze({
  'p1-h1':point(53,53),'p1-h2':point(64,52),'p2-h1':point(27,60),'p2-h2':point(34,60),'p3-h1':point(69.5,50),'p3-h2':point(72,36)
 });
 const targets=Object.freeze({
- 'p1-h1':point(53,53),'p1-h2':point(14,59),'p2-h1':point(17,55),'p2-h2':point(34,60),'p3-h1':point(80,47),'p3-h2':point(72,36)
+ 'p1-h1':point(53,53),'p1-h2':point(14,59),'p2-h1':point(17,55),'p2-h2':point(34,60),'p3-h1':point(85.8,52.5),'p3-h2':point(72,36)
 });
 const patrols=Object.freeze({
  'p1-h1':Object.freeze([point(53,53),point(56,54)]),'p2-h2':Object.freeze([point(34,60),point(31,65)]),'p3-h2':Object.freeze([point(72,36),point(71,37)])
