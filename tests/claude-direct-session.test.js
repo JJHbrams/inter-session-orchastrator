@@ -147,6 +147,30 @@ test('a second adapter cannot spawn for a live or unknown same-session operation
  assert.equal((await second.send(binding,h.input,'two',randomUUID())).reasonCode,'session_lease_held');
  assert.equal((await second.send(binding,h.input,'one',h.requestId,{observeOnly:true,receipt:first.receipt})).ok,false);assert.equal(h.calls.length,1);
 });
+test('same-process journal observation survives a transient inspector failure without resending',async()=>{
+ const config=await root(),h=harness(config),binding=await h.adapter.verify(h.input);
+ const sent=await h.adapter.send(binding,h.input,'one',h.requestId);
+ let inspected=0;h.inspector.inspect=async()=>{inspected++;throw Error('transient Windows inspector failure');};
+ const observed=await h.adapter.send(binding,h.input,'one',h.requestId,{observeOnly:true,receipt:sent.receipt});
+ assert.equal(observed.ok,true);assert.equal(observed.stage,'input_accepted');assert.equal(inspected,0);assert.equal(h.calls.length,1);
+ h.children[0].finish();
+});
+test('same-process fallback requires the original receipt, verified child identity, and live handle',async()=>{
+ const config=await root(),h=harness(config),binding=await h.adapter.verify(h.input),prompt='one';
+ const sent=await h.adapter.send(binding,h.input,prompt,h.requestId),path=join(config,'session-rooms-journal',sent.receipt.operationId+'.json');
+ h.children[0].stdout.write(JSON.stringify({type:'assistant',session_id:h.id,message:{content:[{type:'text',text:'working'}]}})+'\n');
+ const running=await until(async()=>{const row=JSON.parse(await readFile(path,'utf8'));return row.status==='running'&&row;});
+ let inspected=0;h.inspector.inspect=async()=>{inspected++;throw Error('must not inspect proven live child');};
+ const active=await h.adapter.send(binding,h.input,prompt,h.requestId,{observeOnly:true,receipt:sent.receipt});
+ assert.equal(active.stage,'turn_started');assert.equal(inspected,0);
+ await writeFile(path,JSON.stringify({...running,child:{...running.child,start:'altered-start'}}));
+ assert.equal((await h.adapter.send(binding,h.input,prompt,h.requestId,{observeOnly:true,receipt:sent.receipt})).ok,false);
+ await writeFile(path,JSON.stringify(running));
+ assert.equal((await h.adapter.send(binding,{...h.input,nativeId:randomUUID()},prompt,h.requestId,{observeOnly:true,receipt:sent.receipt})).ok,false);
+ h.children[0].exitCode=1;
+ assert.equal((await h.adapter.send(binding,h.input,prompt,h.requestId,{observeOnly:true,receipt:sent.receipt})).ok,false);
+ assert.equal(h.calls.length,1);
+});
 test('wrong startup identity or a new external owner refuses before the task is written',async()=>{
  const config=await root(),h=harness(config);
  h.guard.ownRegistration=async pid=>({pid,sessionId:randomUUID(),cwd:config,procStart:'child-'+pid});

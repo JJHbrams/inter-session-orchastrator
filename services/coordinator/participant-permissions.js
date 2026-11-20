@@ -1,5 +1,16 @@
 import {randomUUID} from 'node:crypto';
 
+const messages = {
+  permission_request_invalid:'도구 승인 요청을 확인하지 못해 실행하지 않았어.',
+  permission_owner_unavailable:'원래 작업과의 연결을 확인할 수 없어 승인 카드를 표시하지 못했어.',
+  permission_operator_denied:'운영자가 이 도구 실행을 거부했어.',
+  permission_owner_changed:'승인 대기 중 작업 상태가 바뀌어 실행하지 않았어.',
+  permission_timeout:'도구 승인 시간이 만료되어 실행하지 않았어.',
+  permission_shutdown:'Session Rooms 종료로 도구 실행을 거부했어.',
+  permission_cancelled:'도구 승인 요청이 취소되어 실행하지 않았어.'
+};
+const deny = reasonCode => ({approved:false, reasonCode, message:messages[reasonCode]});
+
 // A decision is valid only while the same Claude subprocess is waiting for it.
 // Never persist tool arguments or revive a pending approval after a restart.
 export class ParticipantPermissions {
@@ -12,10 +23,12 @@ export class ParticipantPermissions {
 
   request(request) {
     const {signal, toolName, input} = request;
-    if (this.closed || signal?.aborted || !toolName || !input || Array.isArray(input) ||
-        typeof input !== 'object' || Buffer.byteLength(JSON.stringify(input)) > 65536) return false;
+    if (this.closed) return deny('permission_shutdown');
+    if (signal?.aborted) return deny('permission_cancelled');
+    if (!toolName || !input || Array.isArray(input) || typeof input !== 'object' ||
+        Buffer.byteLength(JSON.stringify(input)) > 65536) return deny('permission_request_invalid');
     const owner = this.resolveDelivery(request);
-    if (!owner) return false;
+    if (!owner) return deny('permission_owner_unavailable');
     const id = randomUUID();
     const expiresAt = Date.now() + this.timeoutMs;
     const prompt = {id, sessionId:owner.sessionId, cwd:owner.cwd, toolName, input, expiresAt:new Date(expiresAt).toISOString()};
@@ -26,8 +39,8 @@ export class ParticipantPermissions {
         signal?.removeEventListener('abort', cancel);
         resolve(allow);
       };
-      const cancel = () => finish(false);
-      const timer = setTimeout(cancel, this.timeoutMs);
+      const cancel = () => finish(deny('permission_cancelled'));
+      const timer = setTimeout(() => finish(deny('permission_timeout')), this.timeoutMs);
       timer.unref?.();
       this.pending.set(id, {roomId:owner.roomId, request, prompt, expiresAt, finish});
       signal?.addEventListener('abort', cancel, {once:true});
@@ -41,17 +54,21 @@ export class ParticipantPermissions {
   decide(roomId, id, allow) {
     const pending = this.pending.get(id);
     if (!pending || pending.roomId !== roomId || typeof allow !== 'boolean') return false;
-    if (allow && (Date.now() >= pending.expiresAt || this.resolveDelivery(pending.request)?.roomId !== roomId)) {
-      pending.finish(false);
+    if (Date.now() >= pending.expiresAt) {
+      pending.finish(deny('permission_timeout'));
       return false;
     }
-    pending.finish(allow);
+    if (allow && this.resolveDelivery(pending.request)?.roomId !== roomId) {
+      pending.finish(deny('permission_owner_changed'));
+      return false;
+    }
+    pending.finish(allow ? true : deny('permission_operator_denied'));
     return true;
   }
 
   close() {
     this.closed = true;
-    for (const p of this.pending.values()) p.finish(false);
+    for (const p of this.pending.values()) p.finish(deny('permission_shutdown'));
   }
 }
 

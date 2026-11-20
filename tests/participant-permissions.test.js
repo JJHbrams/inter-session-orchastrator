@@ -16,7 +16,7 @@ test('one decision is bound to one live request and one room', async () => {
   assert.equal(permissions.decide('room', a.id, 'yes'), false);
   assert.equal(permissions.decide('room', b.id, false), true);
   assert.equal(permissions.decide('room', a.id, true), true);
-  assert.deepEqual(await Promise.all([first,second]), [true,false]);
+  assert.deepEqual(await Promise.all([first,second]), [true,{approved:false,reasonCode:'permission_operator_denied',message:'운영자가 이 도구 실행을 거부했어.'}]);
   assert.equal(permissions.decide('room', a.id, true), false);
 });
 
@@ -26,16 +26,33 @@ test('approval cannot outlive its delivery, owner or runtime', async () => {
   const controller = new AbortController();
   const aborted = permissions.request({...request,signal:controller.signal});
   controller.abort();
-  assert.equal(await aborted, false);
+  assert.deepEqual(await aborted,{approved:false,reasonCode:'permission_cancelled',message:'도구 승인 요청이 취소되어 실행하지 않았어.'});
   const stale = permissions.request(request);
   const [pending] = permissions.forRoom('room');
   current = null;
   assert.equal(permissions.decide('room',pending.id,true), false);
-  assert.equal(await stale, false);
+  assert.deepEqual(await stale,{approved:false,reasonCode:'permission_owner_changed',message:'승인 대기 중 작업 상태가 바뀌어 실행하지 않았어.'});
   current = owner;
   const shuttingDown = permissions.request(request);
   permissions.close();
-  assert.equal(await shuttingDown, false);
-  assert.equal(permissions.request(request), false);
+  assert.deepEqual(await shuttingDown,{approved:false,reasonCode:'permission_shutdown',message:'Session Rooms 종료로 도구 실행을 거부했어.'});
+  assert.deepEqual(permissions.request(request),{approved:false,reasonCode:'permission_shutdown',message:'Session Rooms 종료로 도구 실행을 거부했어.'});
   assert.deepEqual(permissions.forRoom('room'), []);
+});
+
+test('ownerless requests never show a card and expired cards report a timeout', async t => {
+  const permissions = new ParticipantPermissions(() => null);
+  assert.equal(permissions.request({...request,input:null}).reasonCode, 'permission_request_invalid');
+  assert.equal(permissions.request(request).reasonCode, 'permission_owner_unavailable');
+  assert.deepEqual(permissions.forRoom('room'), []);
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const waiting = new ParticipantPermissions(() => owner, {timeoutMs:100});
+  const first = waiting.request(request);
+  const [prompt] = waiting.forRoom('room');
+  t.mock.timers.setTime(1100);
+  assert.equal(waiting.decide('room', prompt.id, true), false);
+  assert.equal((await first).reasonCode, 'permission_timeout');
+  const second = waiting.request(request);
+  t.mock.timers.tick(100);
+  assert.equal((await second).reasonCode, 'permission_timeout');
 });

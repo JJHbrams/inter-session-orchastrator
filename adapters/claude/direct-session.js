@@ -269,6 +269,17 @@ export function createClaudeSessionAdapter({
     }
     if (journal.status === 'not_recorded') return {ok:false,notRecorded:true,receipt:journal.receipt,reason:journal.reason || 'Claude 입력 전에 실행이 중단됐어.'};
     if (['accepted','running'].includes(journal.status)) {
+      const job = jobs.get(receipt.operationId);
+      // The startup registry check ties this ChildProcess to the original request.
+      // Only a restarted coordinator needs to probe the recorded PID again.
+      if (job) {
+        const verified = job.verifiedChild;
+        if (!verified || !matchesReceipt(journal.receipt,job.receipt) ||
+            verified.pid !== journal.child?.pid || verified.start !== journal.child?.start || !job.isLive()) {
+          return refusal('journal_result_unknown',{receipt:journal.receipt,stage:'unknown'});
+        }
+        return {ok:true,stage:journal.status === 'running' ? 'turn_started' : 'input_accepted',receipt:journal.receipt};
+      }
       let actual;
       try { actual = await processInspector.inspect(journal.child?.pid); } catch {}
       if (actual && String(actual.start) === String(journal.child?.start))
@@ -374,6 +385,9 @@ export function createClaudeSessionAdapter({
         ? {behavior:'allow',updatedInput:input}
         : {behavior:'deny',message}}
     });
+    const permissionDenial = value => value && typeof value === 'object' && value.approved === false &&
+      typeof value.message === 'string' && value.message.trim()
+      ? value.message : 'Permission denied by host.';
     const handlePermission = event => {
       const controlId = event?.request_id;
       const request = event?.request;
@@ -395,7 +409,7 @@ export function createClaudeSessionAdapter({
       Promise.resolve().then(()=>requestPermission?.({
         sessionId:nativeId(binding),operationId,requestId,controlId,
         toolName:request.tool_name,input:request.input,signal:controller.signal
-      })).then(value=>respond(value === true),()=>respond(false,'Permission request failed or was unavailable.'));
+      })).then(value=>respond(value === true,permissionDenial(value)),()=>respond(false,'Permission request failed or was unavailable.'));
     };
     const consume = line => {
       if (!line.trim()) return;
@@ -429,7 +443,11 @@ export function createClaudeSessionAdapter({
         '--output-format','stream-json','--verbose','--permission-prompts','host',
         '--permission-prompt-tool','stdio'
       ],{cwd:binding.cwd,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
-      jobs.set(operationId,{child,finished});
+      const job = {
+        child, finished, receipt:structuredClone(prepared), verifiedChild:null,
+        isLive:() => !closed && !protocolError && child.exitCode == null && child.signalCode == null && !child.killed
+      };
+      jobs.set(operationId,job);
       child.stdout.setEncoding('utf8');
       child.stdout.on('data',chunk => {
         buffer += chunk;
@@ -484,6 +502,7 @@ export function createClaudeSessionAdapter({
         return {...again,notRecorded:true,receipt:prepared};
       }
       // Persist potential submission before writing: crash after this point is NEVER retried.
+      job.verifiedChild = {pid:childIdentity.pid,start:childIdentity.start};
       await persist({status:'accepted'});
       inputSent=true;
       child.stdin.write(JSON.stringify({
