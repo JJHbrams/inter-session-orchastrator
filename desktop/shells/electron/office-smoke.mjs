@@ -36,8 +36,10 @@ export async function pixiSmokeInPage(){
   if (!await until(() => wholeSceneVisible() && condition(readSize()))) throw new Error(code);
  };
  if (office.dataset.expanded === 'true') sizeButton.click();
- await confirmSize(() => office.dataset.expanded === 'false', 'SMOKE_OFFICE_CANVAS');
+ await confirmSize(() => office.dataset.expanded === 'false' && cardsVisible(), 'SMOKE_OFFICE_CARDS_DEFAULT');
  const beforeCards = readSize();
+ cardsButton.click();
+ await confirmSize(size => !panel.getClientRects().length && sameSize(size, beforeCards), 'SMOKE_OFFICE_CARD_SIZE');
  cardsButton.click();
  await confirmSize(size => cardsVisible() && sameSize(size, beforeCards), 'SMOKE_OFFICE_CARD_SIZE');
  const compact = readSize();
@@ -52,7 +54,6 @@ export async function pixiSmokeInPage(){
  sizeButton.click();
  await confirmSize(size => cardsVisible() && office.dataset.expanded === 'false' &&
   sameSize(size, beforeCards), 'SMOKE_OFFICE_CARD_SIZE');
- cardsButton.click();
  result.officeCardSize = {beforeCards, compact, expanded};
  let probe,host,monitorTimer;const runtimeErrors=[];const runtimeError=e=>runtimeErrors.push(String(e.message||e.reason||e));window.addEventListener('error',runtimeError);
  try{

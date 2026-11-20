@@ -6,6 +6,7 @@ const readPreferences = storage => { try { return JSON.parse(storage?.getItem(DI
 export function createAgentOffice({document, host, onSelect, storage = globalThis.localStorage, matchMedia = globalThis.matchMedia?.bind(globalThis), sceneFactory = createOfficePixiScene, loadPixi} = {}) {
   if (!document || !host) throw Error('createAgentOffice requires document and host');
   const saved = readPreferences(storage);
+  const workspace = host.closest('.workspace');
   let expanded = !!saved.expanded, collapsed = !!saved.collapsed, visible = !document.hidden, connected = true, destroyed = false, lastStatus = {visibleCount: 0, workingCount: 0, error: null};
   const reducedMotion = matchMedia?.('(prefers-reduced-motion: reduce)');
   const root = document.createElement('section'); root.className = 'agent-office'; root.setAttribute('aria-label', '에이전트 오피스');
@@ -21,14 +22,20 @@ export function createAgentOffice({document, host, onSelect, storage = globalThi
   const persist = () => { try { storage?.setItem(DISPLAY_KEY, JSON.stringify({expanded, collapsed})); } catch {} };
   const presentation = () => ({collapsed, expanded, visible, reducedMotion: !!reducedMotion?.matches});
   const setHeader = (info = lastStatus) => { const {visibleCount = 0, workingCount = 0, error} = info; status.textContent = !connected ? '연결 확인 중' : error ? '표시 오류' : `${visibleCount}명${workingCount ? ` · ${workingCount} 작업 중` : ''}`; };
-  const renderShell = () => { root.dataset.expanded = String(expanded); root.dataset.collapsed = String(collapsed); root.dataset.online = String(connected); toggle.textContent = collapsed ? '펼치기' : '접기'; toggle.setAttribute('aria-expanded', String(!collapsed)); size.textContent = expanded ? '작게' : '크게'; size.hidden = collapsed; cards.setAttribute('aria-pressed', String(!!host.closest('.workspace')?.classList.contains('office-cards-visible'))); };
+  const renderShell = () => {
+    root.dataset.expanded = String(expanded); root.dataset.collapsed = String(collapsed); root.dataset.online = String(connected);
+    toggle.textContent = collapsed ? '펼치기' : '접기'; toggle.setAttribute('aria-expanded', String(!collapsed));
+    size.textContent = expanded ? '작게' : '크게'; size.hidden = collapsed;
+    cards.disabled = !workspace || collapsed;
+    cards.setAttribute('aria-pressed', String(!!workspace && (collapsed || !workspace.classList.contains('office-cards-hidden'))));
+  };
   let sceneController;
   const dispatch = (method, ...args) => { if (!destroyed) sceneController?.[method]?.(...args); };
   const onStatus = next => { if (destroyed) return; lastStatus = {...lastStatus, ...(next || {})}; empty.hidden = !lastStatus.error && (lastStatus.visibleCount || 0) > 0; empty.textContent = lastStatus.error ? '작업실을 표시할 수 없어요.' : '참여한 세션이 여기 나타나요.'; setHeader(); };
   const applyPresentation = () => dispatch('setPresentation', presentation());
   const onVisibilityChange = () => { visible = !document.hidden; applyPresentation(); };
   const onReducedMotionChange = () => applyPresentation();
-  cards.onclick = () => { const workspace = host.closest('.workspace'); if (workspace) cards.setAttribute('aria-pressed', String(workspace.classList.toggle('office-cards-visible'))); };
+  cards.onclick = () => { workspace.classList.toggle('office-cards-hidden'); renderShell(); };
   toggle.onclick = () => { collapsed = !collapsed; persist(); renderShell(); applyPresentation(); };
   size.onclick = () => { expanded = !expanded; persist(); renderShell(); applyPresentation(); };
   document.addEventListener('visibilitychange', onVisibilityChange); reducedMotion?.addEventListener?.('change', onReducedMotionChange); renderShell();

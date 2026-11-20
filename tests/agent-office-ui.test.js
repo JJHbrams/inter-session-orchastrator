@@ -36,10 +36,22 @@ test('connection restoration preserves the scene-reported count and error', asyn
 test('forwards presentation preferences and keeps card aria state accurate', async () => {
   const f = fixture(); await f.office.readyPromise;
   const buttons = f.dom.window.document.querySelectorAll('.office-controls button');
-  buttons[0].click(); assert.equal(buttons[0].getAttribute('aria-pressed'), 'true');
+  const workspace = f.dom.window.document.querySelector('.workspace');
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'true');
+  f.office.setRoom('existing-room'); f.office.setSnapshot({agents: [{id: 'a'}]});
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'true');
+  buttons[0].click(); assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
+  assert.ok(workspace.classList.contains('office-cards-hidden'));
+  f.office.setRoom('new-room'); f.office.setSnapshot({agents: []});
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
   buttons[2].click(); assert.equal(buttons[2].getAttribute('aria-expanded'), 'false');
+  assert.equal(buttons[0].disabled, true);
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'true');
   assert.deepEqual(JSON.parse(f.storage.value), {expanded: false, collapsed: true});
   f.media.matches = true; f.media.listener();
   assert.ok(f.calls.some(([method, value]) => method === 'presentation' && value.collapsed && value.reducedMotion));
+  buttons[2].click(); assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
+  buttons[0].click(); assert.equal(buttons[0].getAttribute('aria-pressed'), 'true');
+  assert.ok(!workspace.classList.contains('office-cards-hidden'));
   f.office.destroy();
 });
