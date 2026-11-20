@@ -9,7 +9,7 @@ export const DEVELOPMENT_PILOT_LAYOUT=Object.freeze({
   developmentStand:point(60.75,47.25),
   developmentContact:point(59.45,43.14),
   libraryStand:point(22,50),
-  serverStand:point(89,65),
+  serverStand:point(85.8,52.5),
   helperPoints:Object.freeze([point(52,51),point(63,51),point(65,54)]),
   helperBounds:Object.freeze({left:50,right:68,top:48,bottom:56}),
   standDuration:450,

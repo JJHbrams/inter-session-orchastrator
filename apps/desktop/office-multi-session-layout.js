@@ -1,4 +1,5 @@
 import {DEVELOPMENT_PILOT_LAYOUT,copyPoint,distance,safePath} from './office-workspace-layout.js';
+import {SERVER_STANDING_POSITION} from './office-scene-occlusion.js';
 import {canStand,roomContains,segmentClear} from './office-scene-space.js';
 
 const point=(x,y)=>Object.freeze({x,y});
@@ -6,7 +7,7 @@ const parent=(id,label,color,workZone,workSeated,meetingSeat,meetingFacing,workS
 export const MULTI_SESSION_PARENTS=Object.freeze([
  parent('p1','민아','#65d8bd','development',true,point(64,86),'back-left',point(60.75,47.25),['p1-h1','p1-h2']),
  parent('p2','도윤','#efb560','library',false,point(42.5,85),'back-right',point(22,50),['p2-h1','p2-h2']),
- parent('p3','준호','#a4a1ff','server',false,point(54,91),'back-left',point(75,46),['p3-h1','p3-h2'])
+ parent('p3','준호','#a4a1ff','server',false,point(54,91),'back-left',SERVER_STANDING_POSITION,['p3-h1','p3-h2'])
 ]);
 export const MULTI_SESSION_HELPERS=Object.freeze([
  {id:'p1-h1',parentId:'p1',activity:'coding',zone:'development'},{id:'p1-h2',parentId:'p1',activity:'reading',zone:'library'},

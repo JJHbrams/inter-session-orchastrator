@@ -1,6 +1,6 @@
 import {ATTENTION, TERMINAL, OFFICE_ANCHORS, WORK_STATIONS, brief, floorPath, spot, stationSpot, selection, distance, floorPoint, meetingLayout, meetingReservations, supportLayout, CHAIR_SEAT} from './office-pixi-model.js';
 import {roomContains,canStand} from './office-scene-space.js';
-import {occludersAt} from './office-scene-occlusion.js';
+import {occludersAt, SERVER_STANDING_POSITION} from './office-scene-occlusion.js';
 import {MEETING_SEAT_FRAMES} from './office-seat-frames.js';
 import {OFFICE_ACTION_ASSETS, OFFICE_ACTION_GEOMETRY} from './office-action-frames.js';
 import {COMPOSITE_DIRECTIONS, OFFICE_COMPOSITE_ASSETS} from './office-composite-frames.js';
@@ -221,7 +221,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   if(atMeeting&&direction===1)bodyY=-(s*.8*.45+targetHeadHeight/2+1);
   if(atStation){
    const {h}=logical(),containerScale=Math.abs(r.container.scale?.y||1),worldHeadHeight=targetHeadHeight*containerScale;
-   const seam={library:.385,development:.37,server:.535}[r.station.station];
+   const seam={library:.385,development:.37,server:.417}[r.station.station];
    bodyY=r.station.secondary?-(s*.8+targetHeadHeight/2):(seam*h-foot(r).y*h/100-worldHeadHeight/2-2)/containerScale;
   }
   bodyY+=idleMotion;
@@ -300,7 +300,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   for(const child of agents.filter(a=>a.kind==='subagent').sort((a,b)=>String(a.parentId).localeCompare(String(b.parentId))||String(a.id).localeCompare(String(b.id)))){const n=(childCounts.get(child.parentId)||0)+1;childCounts.set(child.parentId,n);childLabels.set(child.id,`${parents.get(child.parentId)?.label||'보조'}·${n}`)}
   for(const agent of agents.filter(a=>!layout.has(a.id)&&a.state==='running'&&['library','development','server'].includes(a.zone)).sort((a,b)=>((a.kind==='subagent'||a.parentId?1:0)-(b.kind==='subagent'||b.parentId?1:0))||String(a.id).localeCompare(String(b.id)))){const index=stationCounts.get(agent.zone)||0;stationSlots.set(agent.id,index);stationCounts.set(agent.zone,index+1)}
   stabilizeLayout(agents,layout);
-  const targets=new Map();for(const agent of agents.filter(a=>a.kind==='session')){const seat=layout.get(agent.id),station=!seat&&agent.state==='running'&&['library','development','server'].includes(agent.zone)?stationSpot(agent,stationSlots.get(agent.id)||0,anchors):null;let target=seat||station||spot(agent,0,anchors);if(isCanonicalClaude(agent)&&station&&!station.secondary&&['library','server'].includes(station.station)){target={x:station.station==='library'?22:75,y:station.station==='library'?50:46,zone:station.station,station:station.station,seat:false,secondary:false};target.approach={x:target.x,y:target.y}}if(['unknown','failed'].includes(agent.state)&&records.has(agent.id)){const old=records.get(agent.id),p=foot(old);target={...p,zone:old.displayStation?.station||p.zone,approach:canonicalSeatSpec(old.displayStation||old.displaySeat)?.stand||old.displayStation?.approach||p}}if(target)targets.set(agent.id,target)}
+  const targets=new Map();for(const agent of agents.filter(a=>a.kind==='session')){const seat=layout.get(agent.id),station=!seat&&agent.state==='running'&&['library','development','server'].includes(agent.zone)?stationSpot(agent,stationSlots.get(agent.id)||0,anchors):null;let target=seat||station||spot(agent,0,anchors);if(isCanonicalClaude(agent)&&station&&!station.secondary&&['library','server'].includes(station.station)){target={...(station.station==='library'?{x:22,y:50}:SERVER_STANDING_POSITION),zone:station.station,station:station.station,seat:false,secondary:false};target.approach={x:target.x,y:target.y}}if(['unknown','failed'].includes(agent.state)&&records.has(agent.id)){const old=records.get(agent.id),p=foot(old);target={...p,zone:old.displayStation?.station||p.zone,approach:canonicalSeatSpec(old.displayStation||old.displaySeat)?.stand||old.displayStation?.approach||p}}if(target)targets.set(agent.id,target)}
   helpers.sync(agents,targets,[...targets.values()]);
   refreshChairs(layout,agents);
   for(const agent of agents){

@@ -17,3 +17,24 @@ test('unknown freezes one helper while a peer continues, then resumes its saved 
 test('no parent, no explicit activity, unsupported provider, or terminal state invents no routine',()=>{
  const h=createProductionHelpers();h.sync([child('x','coding','missing'),child('y',undefined),{...child('z','coding'),provider:'codex'},child('done','coding','actual-a','completed')],parent);for(const id of['x','y','z','done'])assert.equal(h.get(id),undefined);h.clear();
 });
+import {hasClearTerminalView, SERVER_STANDING_POSITION} from '../apps/desktop/office-scene-occlusion.js';
+import {stationSpot} from '../apps/desktop/office-pixi-model.js';
+
+test('terminal sessions and helpers stop in view behind the lounge partition', () => {
+ const server = { zone: 'server', activity: 'terminal' };
+ const stations = Array.from({ length: 4 }, (_, i) => stationSpot(server, i));
+ for (const station of stations) assert.ok(hasClearTerminalView(station));
+ assert.equal(hasClearTerminalView({x:85, y:65}), false);
+ const helpers = createProductionHelpers();
+ const parents = new Map([['run', { ...SERVER_STANDING_POSITION, zone: 'server' }]]);
+ const children = ['a', 'b', 'c'].map(id => child(id, 'terminal', 'run'));
+ helpers.sync(children, parents, [...parents.values()]);
+ for (const {id} of children) {
+  const state = helpers.get(id);
+  assert.ok(state, id);
+  for (const point of state.allStops) {
+   assert.ok(canStand(point));
+   assert.ok(hasClearTerminalView(point));
+  }
+ }
+});
