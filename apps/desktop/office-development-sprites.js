@@ -97,5 +97,5 @@ export function createOfficeDevelopmentSprite(P,{id='actor',atlases}){
   root._bodyBounds={x:body[0],y:body[1],width:body[2],height:body[3],asset:pick.clip||pick.asset||'claude-sprites',index,registeredHeight:52,sourceBodyHeight:nominal};
   root._sourceURL=url;root._bitmapFacing=pilotBitmapFacing(pick);root._pick={...pick,index,actualIndex:index};
  };
- return {root,update(actor,time){root._actor=actor;if((actor.phase==='hold'||actor.phase==='finishing'||['unknown','failed'].includes(actor.observedState))&&root._pick)return;set(actor,time);},destroy(){for(const view of root._views?.values()||[])view.destroy?.();root.destroy?.({children:true})}};
+ return {root,update(actor,time){root._actor=actor;if((actor.phase==='hold'||actor.phase==='finishing'||(!actor.leavingRoom&&['unknown','failed'].includes(actor.observedState)))&&root._pick)return;set(actor,time);},destroy(){for(const view of root._views?.values()||[])view.destroy?.();root.destroy?.({children:true})}};
 }

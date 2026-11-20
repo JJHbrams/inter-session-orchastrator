@@ -33,7 +33,7 @@ export function canonicalActor(record,trip,time=0){
  else if(spec){phase=spec.seat==='development'&&a.state==='running'?'working':'seated';seatName=spec.seat;facing=spec.facing;}
  else if(a.kind==='subagent'&&a.state==='running'&&record.helperTask)phase=record.helperTask==='coding'?'localWork':'taskWork';
  else if(record.station?.seat===false&&a.state==='running')phase='working';
- if(unknown&&record.pilot?.root?._pick)phase='hold';
+ if(unknown&&!record.leavingRoom&&record.pilot?.root?._pick)phase='hold';
  const progress=s?Math.min(1,(trip.elapsed||0)/s.duration):0;
- return{id:a.id,kind:a.kind,activity:a.activity,visualTask:task,helperStage:record.helperStage,observedState:a.state,phase,phaseProgress:progress,seat:seatName,talking:a.state==='running'&&['responding','synthesis','delegating'].includes(a.activity),idleAnimation:!!spec&&spec.seat==='meeting'&&!unknown,workSeated:!!seatName,meetingMirror:!!spec?.mirror,facing,walkDistance:record.walkDistance||0,entryProp:a.kind==='subagent'&&trip?.mode==='entering'?record.helperEntryProp||null:null,time};
+ return{id:a.id,kind:a.kind,activity:a.activity,visualTask:task,helperStage:record.helperStage,observedState:a.state,leavingRoom:!!record.leavingRoom,phase,phaseProgress:progress,seat:seatName,talking:a.state==='running'&&['responding','synthesis','delegating'].includes(a.activity),idleAnimation:!!spec&&spec.seat==='meeting'&&!unknown,workSeated:!!seatName,meetingMirror:!!spec?.mirror,facing,walkDistance:record.walkDistance||0,entryProp:a.kind==='subagent'&&trip?.mode==='entering'?record.helperEntryProp||null:null,time};
 }

@@ -25,6 +25,7 @@ const CHAIRPERSON_SCALE=1.18;
 const EMPTY_MEETING_CHAIR_SCALE=1.05;
 const LOUNGE_SETTLE_MS=440;
 const isChairperson=agent=>agent.kind==='session'&&!agent.parentId&&agent.role==='chair';
+const isFrozen=r=>!r.leavingRoom && ['unknown','failed'].includes(r.agent.state);
 const spriteSize=(agent,w,support)=>{const size=support?.meetingOverflow?Math.max(16,Math.min(38,w*.032)):agent.kind==='subagent'?Math.max(16,Math.min(40,w*.035)):Math.max(28,Math.min(72,w*.06));return size*(isChairperson(agent)?CHAIRPERSON_SCALE:1)};
 const directions = COMPOSITE_DIRECTIONS;
 // Both desk monitors sit to the right of the seated worker. Column 1 has the chair back on the left.
@@ -117,9 +118,13 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
  const clearGhost=r=>{if(r.ghost){detachMask(r.ghost);gone(r.ghost,{children:true})}r.ghost=null;r.ghostSeat=null};
  const ghostAt=(r,point,targetSeat=null)=>{clearGhost(r);if(!r.body||!point)return;const g=new P.Container(),sprite=new P.Sprite(r.body.texture),{w,h}=logical();if(targetSeat){const station=targetSeat.station,assetKey=station?'work-chair-composite':`${provider(r.agent)}-chair-composite`,asset=OFFICE_COMPOSITE_ASSETS[assetKey],column=station?workChairColumns[station]:Math.max(0,directions.indexOf(targetSeat.facing||'front')),row=station?(provider(r.agent)==='claude'?1:3):0,texture=compositeTexture(assetKey,station?r.texture.work:r.texture.seated,column,row),geometry=asset.geometry[row*asset.columns+column],artFoot=geometry.foot; sprite.texture=texture;sprite.anchor?.set?.((artFoot[0]-texture.frame.x)/texture.frame.width,(artFoot[1]-texture.frame.y)/texture.frame.height);const scale=r.size*(station?1.75:1.6)/(asset.size[1]/asset.rows);sprite.scale?.set?.(scale,scale)}else{sprite.anchor?.set?.(r.body.anchor?.x??.5,r.body.anchor?.y??.95);sprite.scale?.set?.(r.body.scale?.x??1,r.body.scale?.y??1)}g.x=point.x*w/100;g.y=point.y*h/100;g.scale?.set?.(r.container.scale?.x??1,r.container.scale?.y??1);g.zIndex=Math.round(point.y*10);g.label=`office-seat-ghost:${r.agent.id}`;add(g,sprite);add(actors,g);maskRenderable(g,point);r.ghost=g;r.ghostSeat={x:point.x,y:point.y}};
  const maskRenderable=(renderable,point,holes=occludersAt(point))=>{if(!renderable?.setMask||!P)return;const {w,h}=logical(),key=`${w}x${h}:${holes.map(o=>o.id).join(',')}`;if(renderable._occlusionKey===key)return;detachMask(renderable);renderable._occlusionKey=key;if(!holes.length)return;if(objectMasks?.has(holes.map(o=>o.id))){void objectMasks.retain(renderable,holes.map(o=>o.id)).catch(error=>status(error));return}const g=new P.Graphics();for(const o of holes)g.poly(o.visual.flatMap(p=>[p.x*w/100,p.y*h/100])).fill({color:0xffffff,alpha:1});renderable._occlusionMask=g;add(actors,g);renderable.setMask({mask:g,inverse:true})};
+ const loadWorkArt=async key=>{
+  if(key==='codex')return actionAtlas('codex-sprites');
+  await Promise.all(canonicalAtlasUrls().map(async url=>{pilotAtlases.set(url,await P.Assets.load(url))}));
+ };
  const tex=async a=>{
   const key=provider(a);
-  if(!textures.has(key)){const loading=Promise.all([actionAtlas(`${key}-travel`),compositeAtlas(`${key}-chair-composite`),compositeAtlas('work-chair-composite'),...(key==='claude'?canonicalAtlasUrls().map(url=>P.Assets.load(url).then(base=>{pilotAtlases.set(url,base);return base})):[])]).then(([travel,seated,work])=>({travel,seated,work})).catch(error=>{if(textures.get(key)===loading)textures.delete(key);throw error});textures.set(key,loading)}
+  if(!textures.has(key)){const loading=Promise.all([actionAtlas(`${key}-travel`),compositeAtlas(`${key}-chair-composite`),compositeAtlas('work-chair-composite'),loadWorkArt(key)]).then(([travel,seated,work,standingWork])=>({travel,seated,work,standingWork})).catch(error=>{if(textures.get(key)===loading)textures.delete(key);throw error});textures.set(key,loading)}
   return textures.get(key);
  };
  const compositeAtlas=async key=>{
@@ -200,7 +205,11 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
  const completeTrip=(r,t)=>{trips.delete(r.agent.id);clearGhost(r);setFoot(r,t.target);r.displaySeat=t.toSeat&&!t.toSeat.station?t.toSeat:null;r.displayStation=t.toSeat?.station?t.toSeat:null;if(t.removeAfter){remove(r.agent.id);return}if(helpers.get(r.agent.id))helpers.arrived(r.agent.id);if(r.pendingTrip){const p=r.pendingTrip;r.pendingTrip=null;r.seated=!!t.toSeat;travel(r.agent.id,p.target,p.removeAfter,t.toSeat,p.toSeat,p.mode)}};
  const travel=(id,target,removeAfter=false,fromSeat=null,toSeat=null,mode='walking')=>{
   const r=records.get(id);if(!r||!target)return false;const active=trips.get(id),from=foot(r);
-  if(active&&distance(active.target,target)<.01){r.pendingTrip=null;active.removeAfter||=removeAfter;return true}
+  if(active&&distance(active.target,target)<.01){
+   r.pendingTrip=null;
+   if(removeAfter){active.removeAfter=true;active.mode=mode}
+   return true;
+  }
   if(active?.phase==='loungeSitting'||active?.phase==='loungeRising'||active?.stage&&(!canStand(from)||active.stage.phase==='standing'||active.stage.phase==='sitting')){r.pendingTrip={target,removeAfter,toSeat,mode};return true}
   const leavingSeat=!!fromSeat&&r.seated&&distance(from,fromSeat)<.01;
   const sourceSpec=leavingSeat&&fromSeat.zone!=='lounge'&&isCanonicalClaude(r.agent)?canonicalSeatSpec(fromSeat):null,targetSpec=toSeat?.zone!=='lounge'&&isCanonicalClaude(r.agent)?canonicalSeatSpec(toSeat):null;
@@ -237,7 +246,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
   if(trip) action=trip.mode||'walking';
   else if(resting) action='resting';
   else if(r.seated && r.agent.state==='running' && ['responding','synthesis','delegating'].includes(r.agent.activity)) action='talking';
-  if(['unknown','failed'].includes(r.agent.state)&&r.visualAction) action=r.visualAction;
+  if(isFrozen(r)&&r.visualAction) action=r.visualAction;
   else r.visualAction=action;
   r.node.dataset.action=action;
   r.node.dataset.transition=trip?.phase||'';
@@ -245,6 +254,18 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
   r.node.dataset.restPlace=resting?(seat.floor?'floor':'sofa'):'';
   r.node.disabled=!!trip?.removeAfter;
   r.node.dataset.crown=String(!!r.crown?.visible);
+  if(r.container){
+   const doorAlpha=['entering','exiting'].includes(trip?.mode)?Math.min(1,distance(at,doorSpot())/7):1;
+   let alpha=doorAlpha;
+   if(trip?.phase==='undocking'||trip?.phase==='docking'){
+    const progress=Math.min(1,trip.elapsed/220);
+    alpha*=trip.phase==='undocking'?progress:1-progress;
+   }
+   r.container.alpha=alpha;
+   r.node.style.opacity=String(alpha);
+   r.node.dataset.visibleAlpha=alpha.toFixed(3);
+   r.node.dataset.doorOcclusion=(1-doorAlpha).toFixed(3);
+  }
   place(r);r.node.dataset.spriteVisible=String(r.body?.visible!==false);
  };
  const animateComposite=(r,atMeeting,atStation)=>{
@@ -277,7 +298,6 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
     crownBaseGap:String((r.crown.y-headTop)*containerScaleY)
    });
   }
-  const boundary=['entering','exiting'].includes(a)?Math.min(1,distance(foot(r),doorSpot())/7):1;r.container.alpha=boundary;r.node.style.opacity=String(boundary);r.node.dataset.doorOcclusion=String((1-boundary).toFixed(3));
   r.pose=row*asset.columns+column;r.node.dataset.pose=String(r.pose);r.node.dataset.spriteAsset=assetKey;r.node.dataset.idleOffset='0';r.node.dataset.visualX=String(r.container.x.toFixed(2));r.node.dataset.visualY=String(r.container.y.toFixed(2));r.node.dataset.frameX=String(frameRect.x);r.node.dataset.frameY=String(frameRect.y);r.node.dataset.frameWidth=String(frameRect.width);r.node.dataset.frameHeight=String(frameRect.height);r.node.dataset.bodyScaleX=String((scaleX*containerScaleX).toFixed(6));r.node.dataset.bodyScaleY=String((scaleY*containerScaleY).toFixed(6));r.node.dataset.registeredHeadWidth=String((head[2]*scaleX*containerScaleX).toFixed(3));r.node.dataset.registeredHeadHeight=String((head[3]*scaleY*containerScaleY).toFixed(3));r.node.dataset.registeredHeadY=String((headTop*containerScaleY).toFixed(3));r.node.dataset.actualHeadX=String((head[0]*scaleX*containerScaleX).toFixed(3));r.node.dataset.actualHeadY=String((head[1]*scaleY*containerScaleY).toFixed(3));r.node.dataset.actualHeadWidth=String((head[2]*scaleX*containerScaleX).toFixed(3));r.node.dataset.actualHeadHeight=String((head[3]*scaleY*containerScaleY).toFixed(3));r.node.dataset.seatBaseline='0';r.node.dataset.renderDepth=String(r.container.zIndex);r.node.dataset.blink=String(atMeeting&&a==='idle'&&row===1);
  };
  const animateLounge = (r,seat,trip) => {
@@ -359,8 +379,14 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
    r.body.texture=actionTexture(key,r.texture.seated,col,row);
    if(a==='idle')bodyY=Math.sin(p*2.1)*.4;
   }else{
-   key=`${provider(r.agent)}-travel`;row=a==='entering'?0:a==='exiting'?1:a==='idle'?0:2;col=inTransit?Math.floor((r.walkDistance||0)/3.5)%4:standingStation?Math.floor(p/.6)%2:0;
-   r.body.texture=actionTexture(key,r.texture.travel,col,row);
+   const workPose=!isClaude&&!trip&&standingStation&&({reading:3,coding:4,terminal:5})[a];
+   if(workPose){
+    key='codex-sprites';col=workPose%4;row=Math.floor(workPose/4);
+    r.body.texture=actionTexture(key,r.texture.standingWork,col,row);
+   }else{
+    key=`${provider(r.agent)}-travel`;row=a==='entering'?0:a==='exiting'?1:a==='idle'?0:2;col=inTransit?Math.floor((r.walkDistance||0)/3.5)%4:0;
+    r.body.texture=actionTexture(key,r.texture.travel,col,row);
+   }
    if(inTransit)bodyY=Math.abs(Math.sin((r.walkDistance||0)*Math.PI/3.5))*s*.025;
   }
   const geometry=OFFICE_ACTION_GEOMETRY[key][row*4+col],frameRect=r.body.texture.frame;
@@ -386,10 +412,13 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
    if(Math.abs(dx)>.001)r.walkLeft=dx<0;
    const flip=a==='exiting'?!r.walkLeft:!!r.walkLeft;r.body.scale.x=(flip?-1:1)*Math.abs(r.body.scale.x);
   }
-  r.body.y=bodyY;r.eyes.visible=false;r.prop.visible=false;
+  r.body.y=bodyY;
+  if(key==='codex-sprites'){
+   r.body.anchor.y=1;r.body.y=0;
+   r.body.rotation=moving()?Math.sin(p*2)*.012:0;
+  }
+  r.eyes.visible=false;r.prop.visible=false;
   r.crown.visible=false;r.node.dataset.crown='false';
-  const boundary=['entering','exiting'].includes(a)?Math.min(1,distance(foot(r),doorSpot())/7):1;
-  r.container.alpha=boundary;r.node.style.opacity=String(boundary);r.node.dataset.doorOcclusion=String((1-boundary).toFixed(3));
   const {h}=logical();r.container.y=foot(r).y*h/100;
   const containerScale=Math.abs(r.container.scale?.x??1),containerScaleY=Math.abs(r.container.scale?.y??1);
   r.node.dataset.headLeft=String(r.container.x-targetHeadWidth*containerScale/2);r.node.dataset.headTop=String(r.container.y+(bodyY-targetHeadHeight/2)*containerScaleY);r.node.dataset.headWidth=String(targetHeadWidth*containerScale);r.node.dataset.headHeight=String(targetHeadHeight*containerScaleY);r.node.dataset.actualHeadWidth=String(hw*Math.abs(r.body.scale.x)*containerScale);r.node.dataset.actualHeadHeight=String(hh*Math.abs(r.body.scale.y)*containerScaleY);
@@ -399,7 +428,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
  const tick=d=>{
   if(!moving())return;const ms=Math.min(64,Math.max(0,d?.deltaMS??d??16));app.canvas.dataset.frame=String(++frame);
   for(const[id,t]of [...trips]){
-   const r=records.get(id);if(!r){trips.delete(id);continue}if(['unknown','failed'].includes(r.agent.state))continue;
+   const r=records.get(id);if(!r){trips.delete(id);continue}if(isFrozen(r))continue;
    if(t.phase==='loungeSitting'||t.phase==='loungeRising'){
     const sitting=t.phase==='loungeSitting', seat=t.loungeSeat;
     t.elapsed+=ms;
@@ -424,9 +453,9 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
    while(rest&&t.index<t.points.length){const end=t.points[t.index],len=distance(t.from,end)||1,step=Math.min(rest,(1-t.progress)*len);t.progress+=step/len;r.walkDistance=(r.walkDistance||0)+step;setFoot(r,{x:t.from.x+(end.x-t.from.x)*t.progress,y:t.from.y+(end.y-t.from.y)*t.progress,zone:t.target.zone});rest-=step;if(t.progress>=1){setFoot(r,{...end,zone:t.target.zone});t.from=end;t.index++;t.progress=0}}
    if(distance(before,foot(r))>.00001)r.lastFacing=facingForMovement(before,foot(r),r.lastFacing||'front');if(t.index===t.points.length)beginArrival(r,t);
   }
-  for(const r of [...records.values()]){if(!r.container||!r.body)continue;const frozen=['unknown','failed'].includes(r.agent.state);if(!frozen)r.phase=(r.phase+ms/1000)%100;
+  for(const r of [...records.values()]){if(!r.container||!r.body)continue;if(!isFrozen(r))r.phase=(r.phase+ms/1000)%100;
    const routine=helpers.get(r.agent.id);if(!trips.has(r.agent.id)&&routine){if(routine.phase==='travel'&&distance(foot(r),routine.target)<.01)helpers.arrived(r.agent.id);const next=helpers.tick(r.agent.id,ms);if(next)travel(r.agent.id,next.target,false,null,null,'walking')}
-   setAction(r);animate(r);r.node.dataset.spriteVisible=String(r.pilot?.root.visible||r.body.visible!==false);const trip=trips.get(r.agent.id);if(trip?.phase==='undocking'||trip?.phase==='docking'){const alpha=Math.max(0,Math.min(1,trip.elapsed/220));r.container.alpha=trip.phase==='undocking'?alpha:1-alpha;r.node.style.opacity=String(r.container.alpha);r.node.dataset.visibleAlpha=String(r.container.alpha.toFixed(3))}else{r.container.alpha=1;r.node.style.opacity='1';r.node.dataset.visibleAlpha='1'}
+   setAction(r);animate(r);r.node.dataset.spriteVisible=String(r.pilot?.root.visible||r.body.visible!==false);
   }refreshOccupancy();
  };
  const sync=()=>{if(app?.ticker)moving()?app.ticker.start?.():app.ticker.stop?.()};
@@ -494,7 +523,15 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
    const stationSeat=station?.seat===false?null:station,target=routine?.target||seat||station||support||spot(agent,i,anchors);
    let r=records.get(agent.id);const entering=!r;if(!r){if(TERMINAL.has(agent.state)&&agent.kind==='subagent'){retired.set(agent.id,agent.updatedAt||'');continue}r=create(agent,target,snapshotBeforeReady&&!!target&&roomContains(target,0)&&(!!seat||!!stationSeat||canStand(target)))}
    const previousSeat=r.displaySeat||r.displayStation;
-   r.agent=agent;r.seat=seat;r.station=station;r.support=support;r.displayLabel=childLabels.get(agent.id)||agent.label||'세션';r.node._agent=agent;r.label.textContent=r.displayLabel;r.node.title=`${r.displayLabel} · ${brief(agent)}`;r.detail.textContent=brief(agent);
+   if(r.leavingRoom){
+    const trip=trips.get(agent.id);
+    if(trip?.removeAfter){trip.removeAfter=false;trip.mode='walking'}
+    if(r.pendingTrip?.removeAfter)r.pendingTrip=null;
+    r.leavingRoom=false;
+   }
+   r.agent=agent;
+   if(entering||!isFrozen(r)){r.seat=seat;r.station=station;r.support=support}
+   r.displayLabel=childLabels.get(agent.id)||agent.label||'세션';r.node._agent=agent;r.label.textContent=r.displayLabel;r.node.title=`${r.displayLabel} · ${brief(agent)}`;r.detail.textContent=brief(agent);
    r.node.dataset.state=agent.state;r.node.dataset.kind=agent.kind;r.node.dataset.parentId=agent.parentId||'';r.node.dataset.provider=agent.provider||'';r.node.classList.toggle('office-child',agent.kind==='subagent');r.node.classList.toggle('office-overflow',!!support?.meetingOverflow);r.node.classList.toggle('office-working',agent.state==='running');r.node.classList.toggle('office-attention',ATTENTION.has(agent.state));
    r.node.setAttribute('aria-label',`${agent.label||'이름 없는 세션'} · ${brief(agent)}`);
    if(!r.texture){try{const base=await tex(agent);if(destroyed||expected!==revision||records.get(agent.id)!==r)return;r.texture=base;parts(r);place(r)}catch(e){status(e)}}
@@ -525,7 +562,15 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
    }
    if(records.get(agent.id)===r){setAction(r);animate(r)}
   }
-  if(expected!==revision)return;for(const id of[...records.keys()])if(!shown.has(id)){const r=records.get(id);if(presentation.reducedMotion)remove(id);else{travel(id,doorSpot(),true,r.seated?(r.seat||r.station):null,null,'exiting');if(records.get(id)===r){setAction(r);animate(r)}}}refreshOccupancy();sync();app.render?.();status();
+  if(expected!==revision)return;
+  for(const [id,r] of records){
+   if(shown.has(id))continue;
+   if(presentation.reducedMotion){remove(id);continue}
+   r.leavingRoom=true;
+   travel(id,doorSpot(),true,r.seated?(r.displaySeat||r.displayStation):null,null,'exiting');
+   if(records.get(id)===r){setAction(r);animate(r)}
+  }
+  refreshOccupancy();sync();app.render?.();status();
  };
  const visibility=()=>{visible=!document.hidden;sync()};document.addEventListener('visibilitychange',visibility);
  const readyPromise=Promise.resolve().then(loadPixi).then(async lib=>{

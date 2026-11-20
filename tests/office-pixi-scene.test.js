@@ -8,6 +8,7 @@ import {CLAUDE_SPRITE_ASSET} from '../apps/desktop/office-development-sprites.js
 import {OFFICE_ACTION_GEOMETRY} from '../apps/desktop/office-action-frames.js';
 import {meetingReservations} from '../apps/desktop/office-pixi-model.js';
 import {MEETING_SEAT_FRAMES} from '../apps/desktop/office-seat-frames.js';
+import {facingForMovement} from '../apps/desktop/office-pilot-facing.js';
 
 const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const animationFrame=()=>new Promise(resolve=>globalThis.document.defaultView.requestAnimationFrame(resolve));
@@ -263,7 +264,38 @@ test('ticker tolerates an actor whose atlas is still pending and resumes after i
 
 test('Pixi v8 mask detachment never leaves a live renderable with destroyed graphics and stationary ticks allocate none',async()=>{const f=fixture();try{f.scene.setSnapshot({agents:[agent('a','library','running',{activity:'coding'})]});await f.scene.readyPromise;for(let i=0;i<180;i++)f.pixi().app.ticker.step(64);const p=f.pixi(),liveMasks=()=>p.renderables.filter(r=>!r.destroyed&&r.mask).map(r=>r.mask);const stableGraphics=p.graphics.length;for(let i=0;i<60;i++)p.app.ticker.step(32);assert.equal(p.graphics.length,stableGraphics);Object.defineProperty(f.host,'clientWidth',{configurable:true,value:720});f.observers[0].callback();await animationFrame();assert.ok(p.graphics.some(g=>g.destroyed));assert.ok(liveMasks().every(mask=>!mask.destroyed));f.scene.destroy();assert.ok(p.renderables.filter(r=>!r.destroyed&&r.mask).every(r=>!r.mask.destroyed))}finally{f.done()}});
 
-test('secondary work stations remain standing with a stable row-two working gesture',async()=>{const f=fixture();try{const workers=Array.from({length:4},(_,i)=>agent(`worker-${i}`,'library','running',{activity:'coding'}));f.scene.setSnapshot({agents:workers});await f.scene.readyPromise;for(let i=0;i<300;i++)f.pixi().app.ticker.step(64);const overflow=[...f.dom.window.document.querySelectorAll('.office-agent')].filter(node=>node.dataset.secondary==='true');assert.ok(overflow.length>0);for(const node of overflow){assert.equal(node.dataset.station,'library');assert.equal(node.dataset.seated,'false');assert.equal(node.dataset.action,'coding');assert.equal(node.dataset.spriteAsset,'codex-travel');assert.ok(Number(node.dataset.pose)>=8&&Number(node.dataset.pose)<12);assert.equal(f.pixi().app.stage.children[1].children.some(x=>x.label===`office-seat-ghost:${node.dataset.id}`),false)}}finally{f.done()}});
+test('standing Codex workers use task props on the floor and keep the last pose while unobserved',async()=>{
+ const f=fixture();
+ try{
+  const primary=agent('00-primary','development','running',{sessionId:'primary'});
+  const peer=activity=>agent('01-peer','development','running',{sessionId:'peer',activity});
+  const push=async a=>{f.scene.setSnapshot({agents:[primary,a]});await f.scene.readyPromise;await flush()};
+  const node=()=>f.host.querySelector('[data-id="01-peer"]');
+  const draw=()=>f.pixi().app.ticker.step(32);
+  let position;
+  for(const [activity,pose] of [['coding',4],['reading',3],['terminal',5]]){
+   await push(peer(activity));draw();
+   const d=node().dataset;
+   assert.equal(d.station,'development');
+   assert.equal(d.seated,'false');
+   assert.equal(d.spriteAsset,'codex-sprites');
+   assert.equal(Number(d.pose),pose);
+   assert.equal(d.action,activity);
+   const foot=[d.currentFootx,d.currentFooty];
+   if(position)assert.deepEqual(foot,position);
+   position=foot;
+   const sprite=actor(f.pixi(),'01-peer').children.find(x=>x.label==='office-body:01-peer');
+   assert.equal(sprite.anchor.y,1);
+   assert.equal(sprite.y,0);
+   assert.equal(sprite.texture.source.url,'/assets/office/codex-sprites.png');
+  }
+  await push({...peer('none'),state:'unknown',zone:'table'});draw();
+  assert.equal(node().dataset.spriteAsset,'codex-sprites');
+  assert.equal(Number(node().dataset.pose),5);
+  assert.deepEqual([node().dataset.currentFootx,node().dataset.currentFooty],position);
+  assert.equal(f.pixi().app.stage.children[1].children.some(x=>x.label==='office-seat-ghost:01-peer'),false);
+ }finally{f.done()}
+});
 
 test('reduced motion clears undocking and docking ghosts while restoring the live body',async()=>{const f=fixture();try{f.scene.setSnapshot({agents:[agent('a','library','waiting',{activity:'none'})]});await f.scene.readyPromise;const node=()=>f.dom.window.document.querySelector('.office-agent[data-id="a"]'),ghost=()=>f.pixi().app.stage.children[1].children.some(x=>x.label==='office-seat-ghost:a'),body=()=>actor(f.pixi(),'a').children[1];f.scene.setSnapshot({agents:[agent('a','library','running',{activity:'coding'})]});await flush();assert.equal(node().dataset.transition,'undocking');assert.equal(ghost(),true);f.scene.setPresentation({reducedMotion:true});assert.equal(ghost(),false);assert.equal(body().visible,true);assert.equal(actor(f.pixi(),'a').alpha,1);assert.equal(node().style.opacity,'1');f.scene.setPresentation({reducedMotion:false});f.scene.setSnapshot({agents:[agent('a','library','waiting',{activity:'none'})]});await flush();for(let i=0;i<300&&node().dataset.transition!=='docking';i++)f.pixi().app.ticker.step(32);assert.equal(node().dataset.transition,'docking');assert.equal(ghost(),true);f.scene.setPresentation({reducedMotion:true});assert.equal(ghost(),false);assert.equal(body().visible,true);assert.equal(actor(f.pixi(),'a').alpha,1);assert.equal(node().style.opacity,'1')}finally{f.done()}});
 
@@ -302,3 +334,115 @@ test('joining participant retains the seats of existing opaque participants',asy
 test('older rotated runtime observation cannot roll a stable session backwards',async()=>{const f=fixture();try{
  const a=agent('runtime-a','table','completed',{sessionId:'stable-real-session',activity:'none',updatedAt:'2026-11-18T10:01:00Z'});f.scene.setSnapshot({agents:[a]});await f.scene.readyPromise;f.scene.setSnapshot({agents:[{...a,id:'runtime-b',state:'running',zone:'development',activity:'coding',updatedAt:'2026-11-18T10:00:00Z'}]});await flush();assert.equal(f.host.querySelectorAll('.office-agent').length,1);const n=f.host.querySelector('.office-agent');assert.equal(n._agent.id,'runtime-a');assert.equal(n._agent.state,'completed');assert.equal(n._agent.sessionId,'stable-real-session');
  }finally{f.done()}});
+
+for (const provider of ['codex', 'claude']) {
+ test(`doorway opacity follows the ${provider} helper through entry and exit`, async () => {
+  const f = fixture();
+  const parent = agent('parent', 'development', 'running', {sessionId:'parent'});
+  const child = agent('child', 'library', 'running', {kind:'subagent', provider, parentId:parent.id, activity:'reading'});
+  const node = () => f.host.querySelector('[data-id="child"]');
+  const publish = async agents => {
+   f.scene.setSnapshot({agents});
+   await f.scene.readyPromise;
+   await flush();
+  };
+  const checkDoorway = phase => {
+   const alphas = [];
+   for (let frame = 0; frame < 700 && node(); frame++) {
+    f.pixi().app.ticker.step(32);
+    if (!node()) break;
+    const d = node().dataset;
+    if (d.action !== phase) break;
+    if (d.transition !== 'walking') continue;
+    const distance = Math.hypot((Number(d.currentFootx) - 15) * 2.6, Number(d.currentFooty) - 80);
+    const expected = Math.min(1, distance / 7);
+    const alpha = actor(f.pixi(), child.id).alpha;
+    assert.ok(Math.abs(alpha - expected) < 0.001, `${phase} alpha ${alpha} at door distance ${distance}`);
+    assert.ok(Math.abs(Number(node().style.opacity) - alpha) < 0.001);
+    if (alpha > 0 && alpha < 1) alphas.push(alpha);
+   }
+   assert.ok(alphas.length >= 3);
+   assert.ok(phase === 'entering' ? alphas[0] < alphas.at(-1) : alphas[0] > alphas.at(-1));
+  };
+  try {
+   await publish([parent]);
+   await publish([parent, child]);
+   assert.equal(node().dataset.action, 'entering');
+   checkDoorway('entering');
+   assert.equal(actor(f.pixi(), child.id).alpha, 1);
+   await publish([parent]);
+   assert.equal(node().dataset.action, 'exiting');
+   checkDoorway('exiting');
+   assert.equal(node(), null);
+   assert.equal(actor(f.pixi(), child.id), undefined);
+  } finally { f.done(); }
+ });
+}
+
+for (const [provider, observedState] of [['claude','unknown'], ['codex','failed']]) {
+ test(`an omitted ${observedState} ${provider} helper exits from its actual position`, async () => {
+  const f = fixture();
+  const parent = agent('parent', 'table', 'waiting', {sessionId:'parent', activity:'none'});
+  const child = agent('child', 'development', 'running', {kind:'subagent', provider, parentId:parent.id});
+  const node = () => f.host.querySelector('[data-id="child"]');
+  const position = () => [node().dataset.currentFootx, node().dataset.currentFooty];
+  const publish = async agents => {
+   f.scene.setSnapshot({agents});
+   await f.scene.readyPromise;
+   await flush();
+  };
+  try {
+   await publish([parent, child]);
+   if (provider === 'codex') {
+    assert.equal(node().dataset.seated, 'true');
+    const {canStand} = await import('../apps/desktop/office-scene-space.js');
+    assert.equal(canStand({x:Number(position()[0]), y:Number(position()[1])}), false);
+   }
+   const unknown = {...child, state:observedState, activity:'none', zone:'table'};
+   await publish([parent, unknown]);
+   const frozen = position();
+   const frame = [node().dataset.frameX, node().dataset.frameY];
+   for (let i = 0; i < 40; i++) f.pixi().app.ticker.step(32);
+   assert.deepEqual(position(), frozen);
+   assert.deepEqual([node().dataset.frameX, node().dataset.frameY], frame);
+   assert.equal(node().dataset.state, observedState);
+   assert.equal(node().disabled, false);
+   await publish([parent]);
+   if (provider === 'claude') {
+    f.pixi().app.ticker.step(32);
+    assert.notDeepEqual(position(), frozen);
+    await publish([parent, unknown]);
+    const returned = position();
+    for (let i = 0; i < 40; i++) f.pixi().app.ticker.step(32);
+    assert.deepEqual(position(), returned);
+    assert.equal(node().dataset.state, observedState);
+    assert.equal(node().disabled, false);
+    await publish([parent]);
+   }
+   const frames = new Set();
+   let moved = false;
+   for (let i = 0; i < 700 && node(); i++) {
+    const before = position().map(Number);
+    f.pixi().app.ticker.step(32);
+    if (!node()) break;
+    assert.equal(node().disabled, true);
+    if (node().dataset.transition !== 'walking') continue;
+    const d = node().dataset;
+    assert.equal(d.action, 'exiting');
+    if (provider === 'claude') {
+     assert.equal(d.animationPhase, 'exiting');
+     const after = position().map(Number);
+     if (after.some((value,index) => value !== before[index])) {
+      assert.equal(d.facing, facingForMovement({x:before[0],y:before[1]}, {x:after[0],y:after[1]}));
+     }
+    }
+    frames.add(d.frameX + ',' + d.frameY);
+    moved ||= position().some((v,index) => v !== frozen[index]);
+   }
+   assert.ok(moved);
+   assert.ok(frames.size > 1);
+   assert.equal(node(), null);
+   assert.equal(actor(f.pixi(), child.id), undefined);
+  } finally { f.done(); }
+ });
+}
