@@ -9,32 +9,51 @@ export async function pixiSmokeInPage(){
  const scene = office.querySelector('.office-scene');
  const board = scene.querySelector('.office-artboard');
  const canvas = board.querySelector('canvas');
- const canvasFits = () => Math.abs(canvas.getBoundingClientRect().height - board.getBoundingClientRect().height) < 2;
- const panel = office.closest('.workspace')?.querySelector('.session-panel');
+ const workspace = office.closest('.workspace');
+ const panel = workspace.querySelector('.session-panel');
+ const content = workspace.querySelector('.content');
  const [cardsButton, sizeButton] = office.querySelectorAll('.office-controls button');
- const readSize = () => ({
-  scene: scene.getBoundingClientRect().height,
-  canvas: canvas.getBoundingClientRect().height,
- });
- const cardsVisible = () => cardsButton.getAttribute('aria-pressed') === 'true' && !!panel?.getClientRects().length;
+ const near = (a, b) => Math.abs(a - b) < 2;
+ const readSize = () => {
+  const frame = scene.getBoundingClientRect();
+  const art = canvas.getBoundingClientRect();
+  return {scene: frame.height, sceneWidth: frame.width, canvas: art.height, canvasWidth: art.width};
+ };
+ const sameSize = (a, b) => Object.keys(a).every(key => near(a[key], b[key]));
+ const wholeSceneVisible = () => {
+  const frame = scene.getBoundingClientRect();
+  const art = canvas.getBoundingClientRect();
+  const artwork = board.getBoundingClientRect();
+  return art.width > 0 && near(art.width, artwork.width) && near(art.height, artwork.height) &&
+   Math.abs(art.width - 2.6 * art.height) < 4 &&
+   art.left >= frame.left - 2 && art.right <= frame.right + 2 &&
+   art.top >= frame.top - 2 && art.bottom <= frame.bottom + 2;
+ };
+ const cardsVisible = () => cardsButton.getAttribute('aria-pressed') === 'true' &&
+  panel.getClientRects().length > 0 && panel.getBoundingClientRect().top >= scene.getBoundingClientRect().bottom - 2 &&
+  content.getBoundingClientRect().top >= panel.getBoundingClientRect().bottom - 2;
+ const confirmSize = async (condition, code) => {
+  if (!await until(() => wholeSceneVisible() && condition(readSize()))) throw new Error(code);
+ };
  if (office.dataset.expanded === 'true') sizeButton.click();
+ await confirmSize(() => office.dataset.expanded === 'false', 'SMOKE_OFFICE_CANVAS');
+ const beforeCards = readSize();
  cardsButton.click();
- if (!await until(() => cardsVisible() && canvasFits())) throw new Error('SMOKE_OFFICE_CARD_SIZE');
+ await confirmSize(size => cardsVisible() && sameSize(size, beforeCards), 'SMOKE_OFFICE_CARD_SIZE');
  const compact = readSize();
  sizeButton.click();
- const grew = await until(() => {
-  const size = readSize();
-  return cardsVisible() && canvasFits() && office.dataset.expanded === 'true' && size.scene > compact.scene && size.canvas > compact.canvas;
- });
+ await confirmSize(size => cardsVisible() && office.dataset.expanded === 'true' &&
+  near(size.canvasWidth, size.sceneWidth) && size.canvas >= compact.canvas - 2, 'SMOKE_OFFICE_FIT_WIDTH');
  const expanded = readSize();
- sizeButton.click();
- const returned = await until(() => {
-  const size = readSize();
-  return cardsVisible() && canvasFits() && office.dataset.expanded === 'false' && size.scene === compact.scene && size.canvas === compact.canvas;
- });
  cardsButton.click();
- if (!grew || !returned) throw new Error('SMOKE_OFFICE_CARD_SIZE');
- result.officeCardSize = {compact, expanded};
+ await confirmSize(size => !panel.getClientRects().length && sameSize(size, expanded), 'SMOKE_OFFICE_CARD_SIZE');
+ cardsButton.click();
+ await confirmSize(size => cardsVisible() && sameSize(size, expanded), 'SMOKE_OFFICE_CARD_SIZE');
+ sizeButton.click();
+ await confirmSize(size => cardsVisible() && office.dataset.expanded === 'false' &&
+  sameSize(size, beforeCards), 'SMOKE_OFFICE_CARD_SIZE');
+ cardsButton.click();
+ result.officeCardSize = {beforeCards, compact, expanded};
  let probe,host,monitorTimer;const runtimeErrors=[];const runtimeError=e=>runtimeErrors.push(String(e.message||e.reason||e));window.addEventListener('error',runtimeError);
  try{
   const {createOfficePixiScene}=await import('/office-pixi-scene.js');
