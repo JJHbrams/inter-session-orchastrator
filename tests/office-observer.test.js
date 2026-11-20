@@ -28,3 +28,13 @@ test('member chair role is copied to transcript and fallback parents but never i
  assert.equal(snapshot.agents.find(agent => agent.id === 'fallback')?.role, 'chair');
  assert.equal(snapshot.agents.find(agent => agent.parentId === 's')?.role, 'participant');
 });
+test('office snapshots expose only the latest user or speaker discussion marker', async () => {
+ const observer = new OfficeObserver({officeRoots:{},clock:()=>now});
+ const snapshot = await observer.observe({id:'r',members:[],messages:[
+  {id:'system-followup',kind:'followup',coordinator:1,body:'internal dispatch'},
+  {id:'user-post',kind:'post',body:'new topic'},
+  {id:'attachment-only',kind:'attachment',body:'file'}
+ ]});
+ assert.equal(snapshot.discussionRevision,'user-post');
+ await observer.close();
+});
