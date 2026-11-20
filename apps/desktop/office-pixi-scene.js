@@ -18,6 +18,7 @@ const gone = (x,o) => x?.destroy?.(o);
 const actionFor = a => a.state === 'running' ? ({reading:'reading',research:'reading',coding:'coding',terminal:'terminal',responding:'thinking',synthesis:'thinking',delegating:'thinking'}[a.activity] || 'working') : 'idle';
 const phaseFor = id => [...String(id)].reduce((n,c) => ((n*31)+c.charCodeAt(0))>>>0,7)%500/100;
 const CHAIRPERSON_SCALE=1.18;
+const EMPTY_MEETING_CHAIR_SCALE=1.05;
 const isChairperson=agent=>agent.kind==='session'&&!agent.parentId&&agent.role==='chair';
 const spriteSize=(agent,w,support)=>{const size=support?.meetingOverflow?Math.max(16,Math.min(38,w*.032)):agent.kind==='subagent'?Math.max(16,Math.min(40,w*.035)):Math.max(28,Math.min(72,w*.06));return size*(isChairperson(agent)?CHAIRPERSON_SCALE:1)};
 const directions = COMPOSITE_DIRECTIONS;
@@ -268,12 +269,12 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   mask?.clear?.().poly([w*.39,h*.39,w*.48,h*.35,w*.49,h*.60,w*.47,h*.64,w*.39,h*.65,w*.38,h*.61]).fill({color:0xffffff,alpha:1});
   tableMask?.clear?.().poly([w*.442,h*.70,w*.45,h*.65,w*.49,h*.61,w*.56,h*.596,w*.61,h*.62,w*.624,h*.66,w*.62,h*.72,w*.605,h*.76,w*.605,h*.825,w*.596,h*.825,w*.596,h*.765,w*.51,h*.792,w*.51,h*.845,w*.5,h*.845,w*.5,h*.79,w*.46,h*.778,w*.46,h*.81,w*.45,h*.81,w*.45,h*.764,w*.444,h*.735]).fill({color:0xffffff,alpha:1});
  };
- const placeChair=(sprite,seat,scale=1)=>{
+ const placeChair=(sprite,seat,scale=1,mirror=false)=>{
   const {w,h}=logical(),texture=sprite.texture,ratio=texture.frame.width/texture.frame.height;
-  sprite.anchor?.set?.(.5,1);sprite.height=Math.max(28,Math.min(72,w*.06))*.95*scale;sprite.width=sprite.height*ratio;
+  sprite.anchor?.set?.(.5,1);sprite.scale.x=Math.abs(sprite.scale.x)||1;sprite.height=Math.max(28,Math.min(72,w*.06))*.95*scale;sprite.width=sprite.height*ratio;if(mirror)sprite.scale.x=-sprite.scale.x;
   sprite.x=seat.x*w/100;sprite.y=seat.y*h/100;sprite.zIndex=Math.round(seat.y*10);
  };
- const matchingMeetingChairScale=(seat,agent)=>{if(!agent)return CHAIRPERSON_SCALE;const asset=OFFICE_COMPOSITE_ASSETS[`${provider(agent)}-chair-composite`],column=Math.max(0,directions.indexOf(seat.facing||'front')),frame=asset.geometry[column].frame,{w}=logical(),emptyHeight=Math.max(28,Math.min(72,w*.06))*.95,occupiedHeight=frame[3]*spriteSize(agent,w)*1.6/(asset.size[1]/asset.rows);return occupiedHeight/emptyHeight};
+ const emptyMeetingFacing=facing=>['back-left','back-right'].includes(facing)?'back':facing;
  const placeEmptyWorkChair=(sprite,station,column)=>{
   const {w,h}=logical(),asset=OFFICE_COMPOSITE_ASSETS['work-chair-composite'],frame=sprite.texture.frame,geometry=asset.geometry[column],foot=geometry.foot,size=Math.max(28,Math.min(72,w*.06)),pixelScale=size*1.75/(asset.size[1]/asset.rows);
   sprite.anchor?.set?.((foot[0]-frame.x)/frame.width,(foot[1]-frame.y)/frame.height);sprite.scale?.set?.(pixelScale,pixelScale);sprite.x=station.x*w/100;sprite.y=station.y*h/100;sprite.zIndex=Math.round(station.y*10);
@@ -282,9 +283,9 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
  const refreshChairs=(layout,agents=[])=>{
   if(!emptyChair)return;
   layout=stabilizeLayout(agents,layout);const seats=[...layout.values()];emptyChair.visible=!seats.some(s=>s.chair);placeChair(emptyChair,CHAIR_SEAT,CHAIRPERSON_SCALE);
-  maskRenderable(emptyChair,CHAIR_SEAT);const agentById=new Map(agents.map(agent=>[agent.id,agent])),reservations=[...stableReservations(agents)].filter(([,seat])=>seat.seat!==false);
-  while(decorations.length<reservations.length)addDecoration(reservations[decorations.length]);
-  for(let i=0;i<decorations.length;i++){const d=decorations[i],[id,seat]=reservations[i]||[];if(!seat){d.sprite.visible=false;continue}const occupied=[...records.values()].some(r=>(r.seated&&r.displaySeat?.x===seat.x&&r.displaySeat?.y===seat.y)||(r.ghostSeat?.x===seat.x&&r.ghostSeat?.y===seat.y)||(r.canonicalOwner?.seat==='meeting'&&distance(r.canonicalOwner.anchor,seat)<.01));d.sprite.visible=!occupied;d.sprite.texture=seatTexture(4,seat.facing);placeChair(d.sprite,seat,matchingMeetingChairScale(seat,agentById.get(id)));maskRenderable(d.sprite,seat)}
+  maskRenderable(emptyChair,CHAIR_SEAT);const reservations=[...stableReservations(agents)].filter(([,seat])=>seat.seat!==false);
+  while(decorations.length<reservations.length)addDecoration(reservations[decorations.length][1]);
+  for(let i=0;i<decorations.length;i++){const d=decorations[i],[,seat]=reservations[i]||[];if(!seat){d.sprite.visible=false;continue}const occupied=[...records.values()].some(r=>(r.seated&&r.displaySeat?.x===seat.x&&r.displaySeat?.y===seat.y)||(r.ghostSeat?.x===seat.x&&r.ghostSeat?.y===seat.y)||(r.canonicalOwner?.seat==='meeting'&&distance(r.canonicalOwner.anchor,seat)<.01));d.sprite.visible=!occupied;d.sprite.texture=seatTexture(4,emptyMeetingFacing(seat.facing));placeChair(d.sprite,seat,EMPTY_MEETING_CHAIR_SCALE,seat.facing==='back-right');maskRenderable(d.sprite,seat)}
   const occupiedStations=new Set([...records.values()].filter(r=>r.seated&&r.displayStation||r.ghostSeat&&r.displayStation||r.canonicalOwner?.seat==='development').map(r=>r.canonicalOwner?.seat==='development'?'development':r.displayStation.station));
   for(const chair of emptyWorkChairs){chair.sprite.visible=!occupiedStations.has(chair.station);placeEmptyWorkChair(chair.sprite,WORK_STATIONS[chair.station],chair.column);maskRenderable(chair.sprite,WORK_STATIONS[chair.station])}
  };
