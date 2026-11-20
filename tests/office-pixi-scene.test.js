@@ -17,6 +17,47 @@ function fixture(options={}){const dom=new JSDOM('<div id="host"></div>',{preten
 const agent=(id,zone='library',state='running',extra={})=>({id,sessionId:'s',membershipId:'m',label:id,provider:'codex',kind:'session',role:'participant',zone,state,activity:'coding',updatedAt:'1',...extra});
 const actor=(p,id)=>p.app.stage.children[1].children.find(x=>x.label===`office-agent:${id}`);
 
+test('the terminal chair faces the monitor while empty, docking, working, and leaving', async () => {
+ const f = fixture();
+ try {
+  const atTable = agent('terminal-user', 'table', 'idle', {activity:'none'});
+  const atServer = {...atTable, zone:'server', state:'running', activity:'terminal'};
+  const frames = OFFICE_COMPOSITE_ASSETS['work-chair-composite'].frames;
+  const artBounds = sprite => {
+   const {x, y, width, height} = sprite.texture.frame;
+   return [x, y, width, height];
+  };
+  const objects = () => f.pixi().app.stage.children[1].children;
+  const emptyChair = () => objects().find(x => x.label === 'work-chair-empty:server');
+  const ghost = () => objects().find(x => x.label === 'office-seat-ghost:terminal-user');
+  const state = () => f.host.querySelector('[data-agent-id="terminal-user"]').dataset;
+  f.scene.setSnapshot({agents:[atTable]});
+  await f.scene.readyPromise;
+  assert.deepEqual(artBounds(emptyChair()), frames[1]);
+  f.scene.setSnapshot({agents:[atServer]});
+  await flush();
+  const ticker = f.pixi().app.ticker;
+  for (let i=0; i<600 && state().transition !== 'docking'; i++) ticker.step(32);
+  assert.equal(state().transition, 'docking');
+  assert.deepEqual(artBounds(ghost().children[0]), frames[10]);
+  for (let i=0; i<80 && state().transition; i++) ticker.step(32);
+  assert.equal(state().station, 'server');
+  assert.equal(state().facing, 'back-right');
+  const poses = new Set();
+  for (let i=0; i<50; i++) {
+   ticker.step(32);
+   poses.add(Number(state().pose));
+  }
+  assert.deepEqual([...poses].sort((a,b) => a-b), [10,13]);
+  f.scene.setSnapshot({agents:[atTable]});
+  await flush();
+  assert.ok([10,13].some(pose => frames[pose].every((value,i) => value === artBounds(ghost().children[0])[i])));
+  for (let i=0; i<600 && state().transition; i++) ticker.step(32);
+  assert.equal(emptyChair().visible, true);
+  assert.deepEqual(artBounds(emptyChair()), frames[1]);
+ } finally { f.done(); }
+});
+
 test('queues latest snapshot before asynchronous Pixi readiness and preserves selection mapping',async()=>{const f=fixture();try{f.scene.setSnapshot({agents:[agent('parent'),agent('child','server','queued',{kind:'subagent',parentId:'parent',sessionId:'child'})]});await f.scene.readyPromise;const nodes=f.dom.window.document.querySelectorAll('.office-agent');assert.equal(nodes.length,2);assert.equal(f.dom.window.document.querySelector('canvas').dataset.renderer,'pixi');assert.ok(nodes[0].dataset.visualX);nodes[1].click();assert.deepEqual(f.calls,[{sessionId:null,membershipId:null,parentId:'parent',id:'parent'}]);assert.equal(f.statuses.at(-1).visibleCount,2)}finally{f.done()}});
 test('presentation and connection stop the Pixi ticker while retaining the rendered snapshot',async()=>{const f=fixture();try{await f.scene.readyPromise;f.scene.setSnapshot({agents:[agent('a')]});await flush();const canvas=f.dom.window.document.querySelector('canvas');assert.equal(canvas.dataset.ready,'true');f.scene.setConnection(false);assert.equal(f.pixi().app.ticker.running,false);f.scene.setPresentation({collapsed:true,reducedMotion:true});assert.equal(f.dom.window.document.querySelectorAll('.office-agent').length,1)}finally{f.done()}});
 test('ticker changes localized body frames while a seated chair stays fixed',async()=>{const f=fixture();try{
