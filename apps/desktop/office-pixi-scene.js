@@ -1,3 +1,4 @@
+import {createChairCrown, fitChairCrown, crownBounds} from './office-chair-crown.js';
 import {ATTENTION, TERMINAL, OFFICE_ANCHORS, WORK_STATIONS, brief, floorPath, spot, stationSpot, selection, distance, floorPoint, meetingLayout, meetingReservations, supportLayout, CHAIR_SEAT} from './office-pixi-model.js';
 import {createLoungeState} from './office-lounge-state.js';
 import {loungeSeatFor, SOFA_SEATS, loungeForegroundAt} from './office-lounge-layout.js';
@@ -164,7 +165,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
   if(isCanonicalClaude(r.agent)){r.pilot=createOfficeDevelopmentSprite(P,{id:r.agent.id,atlases:Object.fromEntries(pilotAtlases)});r.pilot.root.zIndex=1;add(r.container,r.pilot.root)}
   r.eyes=graphic(g=>{g.rect(-s*.045,-s*.4,s*.075,s*.08).fill({color:0xf49b6a});g.rect(s*.095,-s*.41,s*.075,s*.08).fill({color:0xf49b6a});g.rect(-s*.04,-s*.355,s*.065,s*.015).fill({color:0x302523});g.rect(s*.10,-s*.365,s*.065,s*.015).fill({color:0x302523})});
   r.eyes.visible=false;r.prop=graphic(()=>{});r.prop.visible=false;
-  r.crown=graphic(g=>{g.poly([-s*.26,-s*.08,-s*.21,-s*.32,-s*.08,-s*.18,0,-s*.40,s*.09,-s*.18,s*.22,-s*.32,s*.27,-s*.08]).fill({color:0x382818});g.poly([-s*.20,-s*.10,-s*.17,-s*.26,-s*.07,-s*.14,0,-s*.33,s*.07,-s*.14,s*.18,-s*.26,s*.21,-s*.10]).fill({color:0xf6c744});g.rect(-s*.13,-s*.12,s*.06,s*.045).rect(s*.07,-s*.12,s*.06,s*.045).fill({color:0xd9435f});});r.crown.visible=false;r.crown.zIndex=4;
+  r.crown=createChairCrown(P);r.crown.visible=false;r.crown.zIndex=4;
   add(r.container,r.chairSprite);add(r.container,r.body);add(r.container,r.eyes);add(r.container,r.prop);add(r.container,r.crown);add(r.container,r.chairFront);add(actors,r.container);
  };
  const remove=id=>{const r=records.get(id);if(!r)return;trips.delete(id);clearGhost(r);r.pilot?.destroy?.();detachMask(r.container);gone(r.container,{children:true});retired.set(id,r.agent.updatedAt||'');r.node.remove();records.delete(id);status()};
@@ -258,9 +259,24 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
   r.body.anchor?.set?.((artFoot[0]-frameRect.x)/frameRect.width,(artFoot[1]-frameRect.y)/frameRect.height);
   const pixelScale=r.size*(assetKey==='work-chair-composite'?1.75:1.6)/(asset.size[1]/asset.rows);r.body.scale.set?.(pixelScale,pixelScale);
   const scaleY=Math.abs(r.body.scale.y),scaleX=Math.abs(r.body.scale.x),containerScaleX=Math.abs(r.container.scale?.x??1),containerScaleY=Math.abs(r.container.scale?.y??1);
-  const headTop=-(artFoot[1]-frameRect.y)*scaleY+(head[1]-frameRect.y)*scaleY,headCenterX=((head[0]+head[2]/2)-artFoot[0])*scaleX;
-  r.crown.x=headCenterX;r.crown.y=headTop+r.size*.10;r.crown.visible=!!(isChairperson(r.agent)&&atMeeting);r.node.dataset.crown=String(r.crown.visible);
-  r.node.dataset.headLeft=String(r.container.x+(head[0]-artFoot[0])*scaleX*containerScaleX);r.node.dataset.headTop=String(r.container.y+headTop*containerScaleY);r.node.dataset.headWidth=String(head[2]*scaleX*containerScaleX);r.node.dataset.headHeight=String(head[3]*scaleY*containerScaleY);r.node.dataset.crownLeft=String(r.container.x+(r.crown.x-r.size*.26)*containerScaleX);r.node.dataset.crownTop=String(r.container.y+(r.crown.y-r.size*.40)*containerScaleY);r.node.dataset.crownWidth=String(r.size*.53*containerScaleX);r.node.dataset.crownHeight=String(r.size*.32*containerScaleY);r.node.dataset.crownBaseGap=String((r.crown.y-r.size*.08-headTop)*containerScaleY);
+  const headTop=(head[1]-artFoot[1])*scaleY;
+  r.node.dataset.headLeft=String(r.container.x+(head[0]-artFoot[0])*scaleX*containerScaleX);
+  r.node.dataset.headTop=String(r.container.y+headTop*containerScaleY);
+  r.node.dataset.headWidth=String(head[2]*scaleX*containerScaleX);
+  r.node.dataset.headHeight=String(head[3]*scaleY*containerScaleY);
+  r.crown.visible=!!(isChairperson(r.agent)&&atMeeting);
+  r.node.dataset.crown=String(r.crown.visible);
+  if(r.crown.visible){
+   fitChairCrown(r.crown,r.body,provider(r.agent),row);
+   const bounds=crownBounds(r.crown);
+   Object.assign(r.node.dataset,{
+    crownLeft:String(r.container.x+bounds.left*containerScaleX),
+    crownTop:String(r.container.y+bounds.top*containerScaleY),
+    crownWidth:String(bounds.width*containerScaleX),
+    crownHeight:String(bounds.height*containerScaleY),
+    crownBaseGap:String((r.crown.y-headTop)*containerScaleY)
+   });
+  }
   const boundary=['entering','exiting'].includes(a)?Math.min(1,distance(foot(r),doorSpot())/7):1;r.container.alpha=boundary;r.node.style.opacity=String(boundary);r.node.dataset.doorOcclusion=String((1-boundary).toFixed(3));
   r.pose=row*asset.columns+column;r.node.dataset.pose=String(r.pose);r.node.dataset.spriteAsset=assetKey;r.node.dataset.idleOffset='0';r.node.dataset.visualX=String(r.container.x.toFixed(2));r.node.dataset.visualY=String(r.container.y.toFixed(2));r.node.dataset.frameX=String(frameRect.x);r.node.dataset.frameY=String(frameRect.y);r.node.dataset.frameWidth=String(frameRect.width);r.node.dataset.frameHeight=String(frameRect.height);r.node.dataset.bodyScaleX=String((scaleX*containerScaleX).toFixed(6));r.node.dataset.bodyScaleY=String((scaleY*containerScaleY).toFixed(6));r.node.dataset.registeredHeadWidth=String((head[2]*scaleX*containerScaleX).toFixed(3));r.node.dataset.registeredHeadHeight=String((head[3]*scaleY*containerScaleY).toFixed(3));r.node.dataset.registeredHeadY=String((headTop*containerScaleY).toFixed(3));r.node.dataset.actualHeadX=String((head[0]*scaleX*containerScaleX).toFixed(3));r.node.dataset.actualHeadY=String((head[1]*scaleY*containerScaleY).toFixed(3));r.node.dataset.actualHeadWidth=String((head[2]*scaleX*containerScaleX).toFixed(3));r.node.dataset.actualHeadHeight=String((head[3]*scaleY*containerScaleY).toFixed(3));r.node.dataset.seatBaseline='0';r.node.dataset.renderDepth=String(r.container.zIndex);r.node.dataset.blink=String(atMeeting&&a==='idle'&&row===1);
  };
@@ -371,7 +387,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
    const flip=a==='exiting'?!r.walkLeft:!!r.walkLeft;r.body.scale.x=(flip?-1:1)*Math.abs(r.body.scale.x);
   }
   r.body.y=bodyY;r.eyes.visible=false;r.prop.visible=false;
-  r.crown.x=0;r.crown.y=bodyY-targetHeadHeight/2+s*.12;r.crown.visible=!!(isChairperson(r.agent)&&atMeeting);r.node.dataset.crown=String(r.crown.visible);
+  r.crown.visible=false;r.node.dataset.crown='false';
   const boundary=['entering','exiting'].includes(a)?Math.min(1,distance(foot(r),doorSpot())/7):1;
   r.container.alpha=boundary;r.node.style.opacity=String(boundary);r.node.dataset.doorOcclusion=String((1-boundary).toFixed(3));
   const {h}=logical();r.container.y=foot(r).y*h/100;
