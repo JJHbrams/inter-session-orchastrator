@@ -273,6 +273,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
   sprite.anchor?.set?.(.5,1);sprite.height=Math.max(28,Math.min(72,w*.06))*.95*scale;sprite.width=sprite.height*ratio;
   sprite.x=seat.x*w/100;sprite.y=seat.y*h/100;sprite.zIndex=Math.round(seat.y*10);
  };
+ const matchingMeetingChairScale=(seat,agent)=>{if(!agent)return CHAIRPERSON_SCALE;const asset=OFFICE_COMPOSITE_ASSETS[`${provider(agent)}-chair-composite`],column=Math.max(0,directions.indexOf(seat.facing||'front')),frame=asset.geometry[column].frame,{w}=logical(),emptyHeight=Math.max(28,Math.min(72,w*.06))*.95,occupiedHeight=frame[3]*spriteSize(agent,w)*1.6/(asset.size[1]/asset.rows);return occupiedHeight/emptyHeight};
  const placeEmptyWorkChair=(sprite,station,column)=>{
   const {w,h}=logical(),asset=OFFICE_COMPOSITE_ASSETS['work-chair-composite'],frame=sprite.texture.frame,geometry=asset.geometry[column],foot=geometry.foot,size=Math.max(28,Math.min(72,w*.06)),pixelScale=size*1.75/(asset.size[1]/asset.rows);
   sprite.anchor?.set?.((foot[0]-frame.x)/frame.width,(foot[1]-frame.y)/frame.height);sprite.scale?.set?.(pixelScale,pixelScale);sprite.x=station.x*w/100;sprite.y=station.y*h/100;sprite.zIndex=Math.round(station.y*10);
@@ -281,9 +282,9 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,loadPixi=
  const refreshChairs=(layout,agents=[])=>{
   if(!emptyChair)return;
   layout=stabilizeLayout(agents,layout);const seats=[...layout.values()];emptyChair.visible=!seats.some(s=>s.chair);placeChair(emptyChair,CHAIR_SEAT,CHAIRPERSON_SCALE);
-  maskRenderable(emptyChair,CHAIR_SEAT);const reservations=[...stableReservations(agents).values()].filter(seat=>seat.seat!==false);
+  maskRenderable(emptyChair,CHAIR_SEAT);const agentById=new Map(agents.map(agent=>[agent.id,agent])),reservations=[...stableReservations(agents)].filter(([,seat])=>seat.seat!==false);
   while(decorations.length<reservations.length)addDecoration(reservations[decorations.length]);
-  for(let i=0;i<decorations.length;i++){const d=decorations[i],seat=reservations[i];if(!seat){d.sprite.visible=false;continue}const occupied=[...records.values()].some(r=>(r.seated&&r.displaySeat?.x===seat.x&&r.displaySeat?.y===seat.y)||(r.ghostSeat?.x===seat.x&&r.ghostSeat?.y===seat.y)||(r.canonicalOwner?.seat==='meeting'&&distance(r.canonicalOwner.anchor,seat)<.01));d.sprite.visible=!occupied;d.sprite.texture=seatTexture(4,seat.facing);placeChair(d.sprite,seat);maskRenderable(d.sprite,seat)}
+  for(let i=0;i<decorations.length;i++){const d=decorations[i],[id,seat]=reservations[i]||[];if(!seat){d.sprite.visible=false;continue}const occupied=[...records.values()].some(r=>(r.seated&&r.displaySeat?.x===seat.x&&r.displaySeat?.y===seat.y)||(r.ghostSeat?.x===seat.x&&r.ghostSeat?.y===seat.y)||(r.canonicalOwner?.seat==='meeting'&&distance(r.canonicalOwner.anchor,seat)<.01));d.sprite.visible=!occupied;d.sprite.texture=seatTexture(4,seat.facing);placeChair(d.sprite,seat,matchingMeetingChairScale(seat,agentById.get(id)));maskRenderable(d.sprite,seat)}
   const occupiedStations=new Set([...records.values()].filter(r=>r.seated&&r.displayStation||r.ghostSeat&&r.displayStation||r.canonicalOwner?.seat==='development').map(r=>r.canonicalOwner?.seat==='development'?'development':r.displayStation.station));
   for(const chair of emptyWorkChairs){chair.sprite.visible=!occupiedStations.has(chair.station);placeEmptyWorkChair(chair.sprite,WORK_STATIONS[chair.station],chair.column);maskRenderable(chair.sprite,WORK_STATIONS[chair.station])}
  };
