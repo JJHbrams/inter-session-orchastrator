@@ -7,7 +7,9 @@ export async function pixiSmokeInPage(){
  if(!result.officePixiReady)return result;
  const office = document.querySelector('#agentOffice .agent-office');
  const scene = office.querySelector('.office-scene');
- const canvas = scene.querySelector('canvas');
+ const board = scene.querySelector('.office-artboard');
+ const canvas = board.querySelector('canvas');
+ const canvasFits = () => Math.abs(canvas.getBoundingClientRect().height - board.getBoundingClientRect().height) < 2;
  const panel = office.closest('.workspace')?.querySelector('.session-panel');
  const [cardsButton, sizeButton] = office.querySelectorAll('.office-controls button');
  const readSize = () => ({
@@ -17,17 +19,18 @@ export async function pixiSmokeInPage(){
  const cardsVisible = () => cardsButton.getAttribute('aria-pressed') === 'true' && !!panel?.getClientRects().length;
  if (office.dataset.expanded === 'true') sizeButton.click();
  cardsButton.click();
+ if (!await until(() => cardsVisible() && canvasFits())) throw new Error('SMOKE_OFFICE_CARD_SIZE');
  const compact = readSize();
  sizeButton.click();
  const grew = await until(() => {
   const size = readSize();
-  return cardsVisible() && office.dataset.expanded === 'true' && size.scene > compact.scene && size.canvas > compact.canvas;
+  return cardsVisible() && canvasFits() && office.dataset.expanded === 'true' && size.scene > compact.scene && size.canvas > compact.canvas;
  });
  const expanded = readSize();
  sizeButton.click();
  const returned = await until(() => {
   const size = readSize();
-  return cardsVisible() && office.dataset.expanded === 'false' && size.scene === compact.scene && size.canvas === compact.canvas;
+  return cardsVisible() && canvasFits() && office.dataset.expanded === 'false' && size.scene === compact.scene && size.canvas === compact.canvas;
  });
  cardsButton.click();
  if (!grew || !returned) throw new Error('SMOKE_OFFICE_CARD_SIZE');
