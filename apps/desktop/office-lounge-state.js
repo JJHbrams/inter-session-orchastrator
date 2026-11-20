@@ -4,7 +4,7 @@ const DISCUSSION_ACTIVITIES = new Set(['delegating', 'responding', 'synthesis'])
 
 const actorId = actor => typeof actor?.id === 'string' && actor.id ? actor.id : null;
 const isChair = actor => actor?.role === 'chair';
-const isParticipant = actor => actorId(actor) && actor?.kind !== 'subagent' && !isChair(actor);
+const isParticipant = actor => actorId(actor) && actor.kind === 'session' && !actor.parentId && !isChair(actor);
 const isPassive = actor => PASSIVE_STATES.has(actor?.state);
 const isActiveChild = actor => actor?.kind === 'subagent' && !['completed', 'failed', 'left'].includes(actor.state);
 const isDiscussionActor = actor => {
@@ -43,13 +43,8 @@ export function createLoungeState({idleMs = 120000} = {}) {
   const now = Number.isFinite(rawNow) ? rawNow : Date.now();
   const nextRoom = snapshot?.roomId ?? null;
   if (nextRoom !== roomId) {
+   clear();
    roomId = nextRoom;
-   quietSince = null;
-   lastNow = null;
-   discussionRevision = null;
-   discussionRevisionKnown = false;
-   passiveSince.clear();
-   seats.clear();
   }
   // A late poll must never make an eligibility deadline appear earlier.
   const effectiveNow = lastNow === null ? now : Math.max(lastNow, now);
@@ -86,23 +81,22 @@ export function createLoungeState({idleMs = 120000} = {}) {
    quietSince !== null && effectiveNow >= quietSince + delay && effectiveNow >= passiveSince.get(id) + delay
   ));
   for (const id of seats.keys()) if (!ready.has(id)) seats.delete(id);
-  const blocked = new Set((blockedSlots && typeof blockedSlots[Symbol.iterator] === 'function' ? [...blockedSlots] : []).filter(slot => slot >= 0 && slot <= 2));
-  const occupied = () => new Set(seats.values());
-  const promote = () => {
-   for (const sofa of [0, 1, 2]) {
-    if (blocked.has(sofa) || occupied().has(sofa)) continue;
-    const floor = [...seats.entries()].filter(([, slot]) => slot >= 3).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))[0];
-    if (!floor) break;
-    seats.set(floor[0], sofa);
-   }
-  };
-  promote();
+  const occupied = new Set(seats.values());
+  const availableCushion = () => [0,1,2].find(i=>!blockedSlots.has(i) && !occupied.has(i));
+  const floorGuests = [...seats].filter(([,slot])=>slot>=3).sort((a,b)=>a[1]-b[1]);
+  for (const [id,oldSlot] of floorGuests) {
+   const cushion=availableCushion();
+   if (cushion===undefined) break;
+   seats.set(id,cushion);
+   occupied.delete(oldSlot);
+   occupied.add(cushion);
+  }
   for (const id of [...ready].sort()) {
    if (seats.has(id)) continue;
-   const used = occupied();
-   const sofa = [0, 1, 2].find(index => !blocked.has(index) && !used.has(index));
-   const slot = sofa === undefined ? (() => { let index = 3; while (used.has(index)) index++; return index; })() : sofa;
-   seats.set(id, slot);
+   let slot=availableCushion() ?? 3;
+   while (occupied.has(slot)) slot++;
+   seats.set(id,slot);
+   occupied.add(slot);
   }
 
   const deadlines = [];

@@ -13,9 +13,122 @@ const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
 const animationFrame=()=>new Promise(resolve=>globalThis.document.defaultView.requestAnimationFrame(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resolve=ok;reject=no});return{promise,resolve,reject}};
 function fakePixi({loads={},init}={}){const api={constructors:0,applications:[],loads:[],views:[],graphics:[],renderables:[],setMaskCalls:0},maskable=x=>{api.renderables.push(x);x.mask=null;x.setMask=options=>{api.setMaskCalls++;if(options?.mask)x.mask=options.mask};return x};class Container{constructor(){this.children=[];this.scale={x:1,y:1,set:(x=1,y=x)=>{this.scale.x=x;this.scale.y=y}};maskable(this)}addChild(x){this.children.push(x);x.parent=this;return x}destroy(){this.destroyed=true;this.parent&&(this.parent.children=this.parent.children.filter(x=>x!==this));for(const child of this.children)child.destroy?.()}}class Texture{constructor({source,frame}={}){this.source=source;this.frame=frame||{width:1,height:1};api.views.push(this)}destroy(){this.destroyed=true}}class Sprite{constructor(texture){this.texture=texture;this.anchor={x:0,y:0,set(x,y=x){this.x=x;this.y=y}};this.scale={x:1,y:1,set:(x=1,y=x)=>{this.scale.x=x;this.scale.y=y}};this.x=this.y=0;maskable(this)}get width(){return(this.texture?.frame?.width||1)*Math.abs(this.scale.x)}set width(value){const sign=Math.sign(this.scale.x)||1;this.scale.x=sign*value/(this.texture?.frame?.width||1)}get height(){return(this.texture?.frame?.height||1)*Math.abs(this.scale.y)}set height(value){const sign=Math.sign(this.scale.y)||1;this.scale.y=sign*value/(this.texture?.frame?.height||1)}destroy(){this.destroyed=true}}class Graphics{constructor(){this.scale={x:1,y:1,set:(x=1,y=x)=>{this.scale.x=x;this.scale.y=y}};this.x=this.y=0;this.commands=[];api.graphics.push(this)}clear(){this.commands=[];return this}rect(...v){this.commands.push(['rect',...v]);return this}poly(...v){this.commands.push(['poly',...v]);return this}fill(...v){this.commands.push(['fill',...v]);return this}destroy(){this.destroyed=true}}class Application{constructor(){api.constructors++;api.app=this;api.applications.push(this);this.canvas=globalThis.document.createElement('canvas');this.stage=new Container;this.screen={width:800,height:308};this.renderer={width:1600,height:616,resize:(w,h)=>{this.renderer.width=w*2;this.renderer.height=h*2;this.screen={width:w,height:h}}};this.ticker={listeners:[],add:f=>this.ticker.listeners.push(f),remove:f=>this.ticker.listeners=this.ticker.listeners.filter(x=>x!==f),start:()=>{this.ticker.running=true},stop:()=>{this.ticker.running=false},step:d=>this.ticker.listeners.slice().forEach(f=>f({deltaMS:d}))}}async init(options){this.initOptions=options;await init?.promise}destroy(){this.destroyed=true;this.stage.destroy()}}api.Application=Application;api.Container=Container;api.Sprite=Sprite;api.Graphics=Graphics;api.Rectangle=class Rectangle{constructor(x,y,width,height){Object.assign(this,{x,y,width,height})}};api.Texture=Texture;api.Assets={init:async()=>await init?.promise,load:url=>{api.loads.push(url);const result=loads[url];return result?.promise||result||Promise.resolve({source:{url},frame:{width:887,height:887}})}};return api}
-function fixture(options={}){const dom=new JSDOM('<div id="host"></div>',{pretendToBeVisual:true}),priorDocument=globalThis.document,priorResize=globalThis.ResizeObserver;globalThis.document=dom.window.document;const statuses=[],calls=[],observers=[];globalThis.ResizeObserver=class{constructor(callback){this.callback=callback;observers.push(this)}observe(target){this.target=target}disconnect(){this.disconnected=true}};const host=dom.window.document.querySelector('#host');Object.defineProperty(host,'clientWidth',{configurable:true,value:options.width||800});let pixi;const scene=createOfficePixiScene({document:dom.window.document,host,onSelect:x=>calls.push(x),onStatus:x=>statuses.push(x),loadPixi:options.loadPixi||(async()=>pixi=fakePixi(options.pixi))});return{dom,host,scene,statuses,calls,observers,pixi:()=>pixi,done(){scene.destroy();globalThis.document=priorDocument;globalThis.ResizeObserver=priorResize;dom.window.close()}}}
+function fixture(options={}){const dom=new JSDOM('<div id="host"></div>',{pretendToBeVisual:true}),priorDocument=globalThis.document,priorResize=globalThis.ResizeObserver;globalThis.document=dom.window.document;const statuses=[],calls=[],observers=[];globalThis.ResizeObserver=class{constructor(callback){this.callback=callback;observers.push(this)}observe(target){this.target=target}disconnect(){this.disconnected=true}};const host=dom.window.document.querySelector('#host');Object.defineProperty(host,'clientWidth',{configurable:true,value:options.width||800});let pixi;const scene=createOfficePixiScene({document:dom.window.document,host,now:options.now,onSelect:x=>calls.push(x),onStatus:x=>statuses.push(x),loadPixi:options.loadPixi||(async()=>pixi=fakePixi(options.pixi))});return{dom,host,scene,statuses,calls,observers,pixi:()=>pixi,done(){scene.destroy();globalThis.document=priorDocument;globalThis.ResizeObserver=priorResize;dom.window.close()}}}
 const agent=(id,zone='library',state='running',extra={})=>({id,sessionId:'s',membershipId:'m',label:id,provider:'codex',kind:'session',role:'participant',zone,state,activity:'coding',updatedAt:'1',...extra});
 const actor=(p,id)=>p.app.stage.children[1].children.find(x=>x.label===`office-agent:${id}`);
+
+test('long-idle participants rest together, then leave the sofa for discussion or their own work', async () => {
+ let clock = 5000;
+ const f = fixture({width:1440, now:() => clock});
+ const chair = agent('chair', 'table', 'idle', {sessionId:'chair', role:'chair', activity:'none'});
+ const claude = agent('claude', 'table', 'idle', {sessionId:'claude', provider:'claude', activity:'none'});
+ const codex = agent('codex', 'table', 'idle', {sessionId:'codex', activity:'none'});
+ const state = id => f.host.querySelector('[data-agent-id="'+id+'"]').dataset;
+ const publish = async (people) => {
+  f.scene.setSnapshot({roomId:'office', agents:people});
+  await f.scene.readyPromise;
+  await flush();
+  await flush();
+ };
+ const advance = (done, inspect = () => {}) => {
+  for(let i=0; i<900 && !done(); i++){
+   f.pixi().app.ticker.step(32);
+   const host=state('chair');
+   assert.equal(host.seated,'true');
+   assert.equal(host.zone,'table');
+   assert.equal(host.resting,'false');
+   inspect();
+  }
+  assert.ok(done(), 'actors must reach their assigned destinations');
+ };
+ try {
+  const group=[chair,claude,codex];
+  await publish(group);
+  clock+=119999;
+  await publish(group);
+  assert.equal(state('claude').resting,'false');
+  assert.equal(state('codex').transition,'');
+  clock+=1;
+  await publish(group);
+  const phases=new Set();
+  advance(() => [claude,codex].every(a => state(a.id).resting==='true'), () => phases.add(state('codex').transition));
+  assert.ok(phases.has('walking') && phases.has('loungeSitting'));
+  assert.notEqual(state('claude').seatX,state('codex').seatX);
+  const speaking = {...chair,state:'running',activity:'synthesis'};
+  const terminal = {...codex,state:'running',zone:'server',activity:'terminal'};
+  await publish([chair,claude,terminal]);
+  advance(() => state('codex').station==='server' && state('codex').seated==='true', () => {
+   assert.equal(state('claude').resting,'true','an individual job must not recall the other participant');
+   assert.ok(!(state('codex').seated==='true' && state('codex').zone==='table'),
+    'the terminal task goes directly from the sofa to the desk');
+  });
+  await publish([speaking,claude,terminal]);
+  advance(() => state('claude').zone==='table' && state('claude').seated==='true');
+  assert.equal(state('codex').station,'server');
+ } finally { f.done(); }
+});
+
+test('an idle deadline without a new poll wakes the scene; work can interrupt sofa docking', async () => {
+ let time=0;
+ const f=fixture({now:()=>time});
+ const idle=agent('participant','table','idle',{activity:'none'});
+ const data=()=>f.host.querySelector('[data-id="participant"]').dataset;
+ try {
+  let alarm;
+  const later=f.dom.window.setTimeout.bind(f.dom.window);
+  f.dom.window.setTimeout=(callback,delay,...args)=>{
+   if(delay===120000){alarm=callback;return later(()=>{},delay)}
+   return later(callback,delay,...args);
+  };
+  f.scene.setSnapshot({roomId:'r',agents:[idle]});
+  await f.scene.readyPromise;
+  time=120000;
+  assert.equal(typeof alarm,'function');
+  alarm();
+  await flush();
+  const ticker=f.pixi().app.ticker;
+  for(let i=0;i<900 && data().transition!=='loungeSitting';i++) ticker.step(32);
+  assert.equal(data().transition,'loungeSitting');
+  ticker.step(32);
+  f.scene.setSnapshot({roomId:'r',agents:[{...idle,state:'running',zone:'development',activity:'coding'}]});
+  await flush();
+  for(let i=0;i<900 && data().station!=='development';i++)ticker.step(32);
+  assert.equal(data().station,'development');
+  assert.equal(data().routeBlocked,'false');
+  assert.equal(data().resting,'false');
+ } finally {f.done()}
+});
+
+test('reduced motion assigns three actual cushions and grounded floor art; room switches clear rest', async () => {
+ let time=0;
+ const f=fixture({now:()=>time});
+ const actors=Array.from({length:28},(_,i)=>agent(String(i),'table','idle',{
+  sessionId:String(i),provider:i%2?'claude':'codex',activity:'none'
+ }));
+ const push=async()=>{
+  f.scene.setSnapshot({roomId:'r',agents:actors});
+  await f.scene.readyPromise;
+  await flush();
+  await flush();
+ };
+ try {
+  f.scene.setPresentation({reducedMotion:true});
+  await push();
+  time=120001;
+  await push();
+  const sofa=f.host.querySelectorAll('[data-rest-place="sofa"]');
+  const floor=f.host.querySelectorAll('[data-rest-place="floor"]');
+  assert.equal(sofa.length,3);
+  assert.equal(floor.length,25);
+  for(const node of sofa){
+   assert.equal(node.dataset.bitmapFacing,'front-left');
+   assert.equal(node.dataset.mirror,'true');
+  }
+  for(const node of floor) assert.ok(node.dataset.sourceUrl.endsWith('-floor-rest-v1.png'));
+  f.scene.setRoom('another');
+  assert.equal(f.host.querySelectorAll('[data-resting="true"]').length,0);
+ } finally {f.done()}
+});
 
 test('the terminal chair faces the monitor while empty, docking, working, and leaving', async () => {
  const f = fixture();

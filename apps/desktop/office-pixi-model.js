@@ -4,7 +4,7 @@ export {canStand,floorPath};
 export const floorPoint=canStand;
 export const OFFICE_ANCHORS={door:[15,80],library:[25.7,47.2],development:[57,41.9],server:[86.34,43.67],table:[55,67]};
 export const WORK_STATIONS=Object.freeze({library:{x:25.7,y:47.2,approach:{x:22,y:50}},development:{x:57,y:41.9,approach:{x:58,y:50}},server:{x:86.34,y:43.67,approach:{x:85.8,y:52.5}}});
-export const TABLE_SLOTS=[[40,79],[69,75],[55,88],[33,76],[73,85],[41,90],[66,90],[31,68]];
+export const TABLE_SLOTS=[[40,79],[69,75],[55,88],[33,76],[67,83],[41,90],[66,90],[31,68]];
 export const CHAIR_SEAT=Object.freeze({x:45,y:71,zone:'table',seat:true,facing:'front-right',chair:true,approach:{x:42,y:76,zone:'table'}});
 export const ATTENTION=new Set(['waiting','unknown','failed']);
 export const TERMINAL=new Set(['completed','left']);
