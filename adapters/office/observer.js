@@ -13,9 +13,60 @@ const inside=(root,path)=>{const r=relative(root,path);return r!==''&&r!=='..'&&
 const zone=a=>({reading:'library',research:'library',coding:'development',terminal:'server'})[a]||'table';
 function activity(name){const n=String(name||'').toLowerCase();if(/web|browser|fetch/.test(n))return'research';if(/read|grep|glob|find|file_search/.test(n))return'reading';if(/write|edit|patch/.test(n))return'coding';if(/bash|shell|exec|terminal|command/.test(n))return'terminal';if(/spawn|task|agent|delegate/.test(n))return'delegating';return'responding'}
 const descriptions={reading:'파일 읽기·검색',research:'웹 자료 조회',coding:'파일 편집',terminal:'명령 실행',delegating:'작업 위임',responding:'응답 생성',none:'대기'};
+const taskEnded = new Set(['completed', 'failed', 'killed', 'stopped', 'cancelled', 'canceled']);
+const activeChildStates = new Set(['running', 'waiting']);
+
+function claudeChildCompletions(records) {
+ const completions = new Map();
+ for (const record of records) {
+  let child, status;
+  if (record.type === 'attachment' && record.attachment?.type === 'task_status') {
+   child = record.attachment.taskId;
+   status = record.attachment.status;
+  } else if (record.type === 'user') {
+   const result = record.toolUseResult;
+   if (result?.agentId && Array.isArray(record.message?.content) &&
+       record.message.content.some(block => block.type === 'tool_result')) {
+    child = result.agentId;
+    status = result.status;
+   }
+   // Only provider-injected notices are evidence. Replayed request blobs and user text are not.
+   if (record.promptSource === 'system' && record.origin?.kind === 'task-notification') {
+    const body = record.message?.content;
+    if (typeof body === 'string' && body.trimStart().startsWith('<task-notification>')) {
+     const notice = body.split('</task-notification>', 1)[0];
+     child = notice.match(/<task-id>\s*([a-zA-Z0-9_-]+)\s*<\/task-id>/)?.[1];
+     status = notice.match(/<status>\s*([a-z_]+)\s*<\/status>/)?.[1];
+    }
+   }
+  }
+  const endedAt = Date.parse(record.timestamp);
+  if (validId(child) && taskEnded.has(status) && Number.isFinite(endedAt)) {
+   completions.set(child, Math.max(completions.get(child) ?? 0, endedAt));
+  }
+ }
+ return completions;
+}
+
+function childActivityRecords(records, provider) {
+ return records.filter(record => {
+  if (record.type === 'office_gap') return true;
+  if (provider === 'claude') {
+   if (record.type === 'user') {
+    const content = record.message?.content;
+    return typeof content === 'string' ? !!content.trim() : Array.isArray(content) && content.length > 0;
+   }
+   return record.type === 'error' || (record.type === 'assistant' && !!record.message);
+  }
+  return record.type === 'response_item' &&
+     ['function_call', 'custom_tool_call', 'function_call_output', 'custom_tool_call_output'].includes(record.payload?.type) ||
+   record.type === 'event_msg' &&
+     ['task_started', 'turn_started', 'task_complete', 'turn_completed', 'error', 'task_failed', 'turn_failed', 'turn_aborted', 'task_cancelled'].includes(record.payload?.type);
+ });
+}
 async function noLinks(path){for(let p=resolve(path);;p=dirname(p)){const s=await lstat(p);if(s.isSymbolicLink())throw Error('linked transcript path');if(dirname(p)===p)break}}
 function lines(text){return text.split(/\r?\n/).filter(x=>x.length>0&&x.length<=MAX_LINE).flatMap(x=>{try{return[JSON.parse(x)]}catch{return[]}})}
-export function parseOfficeTranscript(records,provider){
+export function parseOfficeTranscript(records,provider,{child=false}={}){
  let turn=false,completed=false,failed=false,updated=null;const pending=new Map();
  for(const r of records){if(r.type==='office_gap'){turn=false;completed=false;failed=false;pending.clear();continue}const p=provider==='codex'?(r.payload||{}):(r.message||{});updated=timestamp(r.timestamp||p.timestamp)||updated;
   if(provider==='codex'){
@@ -31,7 +82,7 @@ export function parseOfficeTranscript(records,provider){
    }
   }else{
    const blocks=Array.isArray(p.content)?p.content:[];
-   if(r.type==='user'&&!blocks.some(b=>b.type==='tool_result')){turn=false;completed=false;failed=false;pending.clear()}
+   if(r.type==='user'&&!blocks.some(b=>b.type==='tool_result')){turn=child;completed=false;failed=false;pending.clear()}
    if(r.type==='assistant')turn=true;
    for(const b of blocks){if(b.type==='tool_use'){pending.set(String(b.id),b.name||'tool');completed=false;failed=false;turn=true}if(b.type==='tool_result')pending.delete(String(b.tool_use_id))}
    if(['end_turn','stop_sequence'].includes(p.stop_reason||r.stop_reason||r.stopReason)){turn=false;completed=true;pending.clear()}
@@ -49,7 +100,7 @@ export class OfficeObserver{
  constructor({officeRoots,clock=()=>Date.now(),maxFiles=2048,staleMs=120000}={}){
   const h=homedir();this.roots=officeRoots===undefined?{codex:join(h,'.codex','sessions'),claude:join(h,'.claude','projects')}:{...officeRoots};
   this.dbPath=officeRoots===undefined?join(h,'.codex','state_5.sqlite'):officeRoots.codexDbPath;
-  this.clock=clock;this.maxFiles=Math.max(1,Math.min(4096,maxFiles));this.staleMs=staleMs;this.index=new Map();this.cache=new Map();this.known=new Map();this.childCandidates=new Map();this.db=null;this.closed=false;this.inFlight=new Map();
+  this.clock=clock;this.maxFiles=Math.max(1,Math.min(4096,maxFiles));this.staleMs=staleMs;this.index=new Map();this.cache=new Map();this.known=new Map();this.db=null;this.closed=false;this.inFlight=new Map();
  }
  async safe(provider,path){const root=this.roots[provider];if(!root||!inside(resolve(root),resolve(path)))return null;try{await noLinks(path);const full=await realpath(path),base=await realpath(root);return inside(base,full)?full:null}catch{return null}}
  async read(provider,path,headOnly=false){const safe=await this.safe(provider,path);if(!safe)return null;try{const s=await lstat(safe);if(!s.isFile())return null;const key=safe+':'+headOnly,cached=this.cache.get(key);if(cached&&cached.size===s.size&&cached.mtime===s.mtimeMs)return cached.value;
@@ -70,21 +121,63 @@ export class OfficeObserver{
   const probe=async candidates=>{for(const path of new Set(candidates)){const head=await this.read(provider,path,true);if(!head)continue;const meta=this.identity(head,provider);if(meta&&String(meta.id)===id&&norm(meta.cwd)===norm(cwd)&&!(provider==='claude'&&head.some(r=>r.isSidechain))){this.known.set(key,path);return{path,meta,records:await this.read(provider,path)||head}}}return null};
   const direct=await probe(paths);if(direct)return direct;const listed=await this.files(provider);return probe([...listed.filter(p=>basename(p).includes(id)),...listed.filter(p=>!basename(p).includes(id)).slice(0,96)]);
  }
- async children(member,parent){const provider=member.provider,candidates=[],cacheKey=provider+':'+member.native_id+':'+norm(member.cwd),cached=this.childCandidates.get(cacheKey),fresh=cached&&Date.now()-cached.at<5000,proven=[];if(fresh)candidates.push(...cached.paths);else{
-  if(provider==='claude'){const dir=join(dirname(parent.path),member.native_id,'subagents');try{await noLinks(dir);for(const e of(await readdir(dir,{withFileTypes:true})).slice(0,24))if(e.isFile()&&!e.isSymbolicLink()&&/^agent-[a-zA-Z0-9_-]+\.jsonl$/.test(e.name))candidates.push(join(dir,e.name))}catch{}}
-  else {const dbPaths=await this.databasePaths(member.native_id,true);candidates.push(...(dbPaths.length?dbPaths:await this.files(provider)))}}
-  const found=[];let reads=0;
-  for(const path of new Set(candidates)){if(found.length>=12||reads++>256)break;if(path===parent.path)continue;const head=await this.read(provider,path,true);if(!head)continue;let id,valid=false;
-   if(provider==='codex'){const meta=this.identity(head,provider);id=meta?.id;valid=validId(id)&&String(meta.parent)===member.native_id&&norm(meta.cwd)===norm(member.cwd)}
-   else {const r=head.find(r=>r.isSidechain&&r.agentId);id=r?.agentId;valid=validId(id)&&basename(path)==='agent-'+id+'.jsonl'&&(!r.cwd||norm(r.cwd)===norm(member.cwd))}
-   if(!valid)continue;proven.push(path);const records=await this.read(provider,path)||head,state=this.observation(records,provider);if(state.state==='completed'&&this.clock()-Date.parse(state.updatedAt||0)>300000)continue;
-   found.push(officeAgent({id:provider+':'+id,parentId:member.session_id,label:provider==='claude'?'Claude 보조':'Codex 보조',provider,kind:'subagent',role:'participant',...state,zone:state.state==='completed'?'door':state.zone,source:'transcript'}));
-  }if(!fresh){if(this.childCandidates.size>=64)this.childCandidates.delete(this.childCandidates.keys().next().value);this.childCandidates.set(cacheKey,{at:Date.now(),paths:proven})}return found;
+ async children(member, parent) {
+  const provider = member.provider;
+  let candidates;
+  if (provider === 'claude') {
+   const directory = join(dirname(parent.path), member.native_id, 'subagents');
+   try {
+    await noLinks(directory);
+    candidates = (await readdir(directory, {withFileTypes:true}))
+     .filter(entry => entry.isFile() && /^agent-[a-zA-Z0-9_-]+\.jsonl$/.test(entry.name))
+     .map(entry => join(directory, entry.name));
+   } catch { return []; }
+  } else {
+   const paths = await this.databasePaths(member.native_id, true);
+   candidates = paths.length ? paths : await this.files(provider);
+  }
+
+  const completions = provider === 'claude' ? claudeChildCompletions(parent.records) : new Map();
+  const found = [];
+  for (const path of new Set(candidates)) {
+   if (found.length >= 12) break;
+   if (path === parent.path || !this.roots[provider] || !inside(resolve(this.roots[provider]), resolve(path))) continue;
+   // Old logs can be skipped without spending a transcript read or taking a display slot.
+   let info;
+   try { info = await lstat(path); } catch { continue; }
+   if (!info.isFile() || this.clock() - info.mtimeMs > this.staleMs) continue;
+   const head = await this.read(provider, path, true);
+   if (!head) continue;
+   let id;
+   if (provider === 'codex') {
+    const meta = this.identity(head, provider);
+    if (meta?.parent !== member.native_id || norm(meta.cwd) !== norm(member.cwd)) continue;
+    id = meta.id;
+   } else {
+    const identity = head.find(record => record.isSidechain && record.agentId);
+    id = identity?.agentId;
+    if (!identity || basename(path) !== 'agent-' + id + '.jsonl' ||
+        (identity.sessionId && identity.sessionId !== member.native_id) ||
+        (identity.cwd && norm(identity.cwd) !== norm(member.cwd))) continue;
+   }
+   if (!validId(id)) continue;
+
+   const records = await this.read(provider, path) || head;
+   const state = parseOfficeTranscript(childActivityRecords(records, provider), provider, {child:true});
+   const activeAt = Date.parse(state.updatedAt);
+   if (!activeChildStates.has(state.state) || !Number.isFinite(activeAt) ||
+       this.clock() - activeAt > this.staleMs || (completions.get(id) ?? -Infinity) >= activeAt) continue;
+   found.push(officeAgent({
+    id: provider + ':' + id, parentId: member.session_id, label: provider === 'claude' ? 'Claude 보조' : 'Codex 보조',
+    provider, kind: 'subagent', role: 'participant', ...state, source: 'transcript'
+   }));
+  }
+  return found;
  }
  observation(records,provider){const value=parseOfficeTranscript(records,provider);if(['running','waiting','unknown'].includes(value.state)&&(!value.updatedAt||this.clock()-Date.parse(value.updatedAt)>this.staleMs))return{...value,state:'unknown',activity:'none',zone:'table',detail:'최근 상태를 확인할 수 없어요'};return value}
  async snapshot(room){let unavailable=0;const agents=[],active=new Set();for(const member of(room.members||[]).slice(0,32)){if(this.closed)break;active.add(member.provider+':'+member.native_id+':'+norm(member.cwd));if(member.left_at)continue;const found=await this.find(member),fallback=roomOfficeFallback(room,member);if(!found){unavailable++;agents.push(officeAgent({id:member.session_id,sessionId:member.session_id,membershipId:member.id,label:member.alias||member.display_name||'세션',provider:member.provider,role:member.role,...fallback}));continue}
    const value=this.observation(found.records,member.provider);agents.push(officeAgent({id:member.session_id,sessionId:member.session_id,membershipId:member.id,label:member.alias||member.display_name||'세션',provider:member.provider,role:member.role,...value,source:'transcript'}));agents.push(...await this.children(member,found));
-  }for(const key of this.known.keys())if(!active.has(key))this.known.delete(key);for(const key of this.childCandidates.keys())if(!active.has(key))this.childCandidates.delete(key);return {roomId:room.id,observedAt:new Date(this.clock()).toISOString(),agents,diagnostics:{unavailable}}}
+  }for(const key of this.known.keys())if(!active.has(key))this.known.delete(key);return {roomId:room.id,observedAt:new Date(this.clock()).toISOString(),agents,diagnostics:{unavailable}}}
  observe(room){if(this.closed)return Promise.resolve({roomId:room.id,agents:[],observedAt:new Date(this.clock()).toISOString(),diagnostics:{unavailable:0}});if(this.inFlight.has(room.id))return this.inFlight.get(room.id);const p=this.snapshot(room).finally(()=>this.inFlight.delete(room.id));this.inFlight.set(room.id,p);return p}
- async close(){this.closed=true;await Promise.allSettled([...this.inFlight.values()]);this.cache.clear();this.known.clear();this.childCandidates.clear();this.index.clear();try{this.db?.close()}catch{}this.db=null}
+ async close(){this.closed=true;await Promise.allSettled([...this.inFlight.values()]);this.cache.clear();this.known.clear();this.index.clear();try{this.db?.close()}catch{}this.db=null}
 }
