@@ -214,7 +214,7 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
   const leavingSeat=!!fromSeat&&r.seated&&distance(from,fromSeat)<.01;
   const sourceSpec=leavingSeat&&fromSeat.zone!=='lounge'&&isCanonicalClaude(r.agent)?canonicalSeatSpec(fromSeat):null,targetSpec=toSeat?.zone!=='lounge'&&isCanonicalClaude(r.agent)?canonicalSeatSpec(toSeat):null;
   const exit=sourceSpec?.stand||(leavingSeat?fromSeat.approach:canStand(from)?from:active?.exitApproach),enter=targetSpec?.stand||toSeat?.approach||(canStand(target)?target:null);
-  if(!roomContains(target,0)||(!toSeat&&!canStand(target))||!exit||!enter||!canStand(exit)||!canStand(enter)){r.node.dataset.routeBlocked='true';r.detail.textContent='이동 경로 확인 필요';return false}
+  if(!roomContains(target,0)||(!toSeat&&!canStand(target))||!exit||!enter||!canStand(exit)||!canStand(enter)){r.node.dataset.routeBlocked='true';return false}
   const route=floorPath(exit,enter);if(!route.length&&distance(exit,enter)>.01){r.node.dataset.routeBlocked='true';return false}
   r.node.dataset.routeBlocked='false';r.seated=false;clearGhost(r);r.visualAnchor=null;const t={from:exit,target,points:route,index:0,progress:0,removeAfter,exitApproach:exit,enterApproach:enter,mode,phase:'walking',elapsed:0,toSeat,sourceSpec,targetSpec,stage:null,stages:[]};
   if(leavingSeat&&fromSeat.zone==='lounge'){t.loungeSeat=fromSeat;t.phase='loungeRising'}else if(sourceSpec){t.stages=canonicalDeparture(sourceSpec);stageStart(r,t,t.stages.shift())}else if(leavingSeat){ghostAt(r,fromSeat);r.body.visible=false;t.phase='undocking'}else r.body&&(r.body.visible=true);
@@ -231,17 +231,21 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
   r.node.dataset.seatX=seat?String(seat.x):'';r.node.dataset.seatY=seat?String(seat.y):'';
   const trip = trips.get(r.agent.id);
   const resting = r.seated && seat?.zone==='lounge';
-  let detail=brief(r.agent);
-  if(r.node.dataset.routeBlocked==='true') detail='이동 경로 확인 필요';
+  const activity=brief(r.agent);
+  let motion='';
+  if(r.node.dataset.routeBlocked==='true') motion='이동 경로 확인 필요';
   else if(!['unknown','failed'].includes(r.agent.state)){
-   if(resting) detail=seat.floor?'바닥에 앉아 쉬는 중':'소파에서 쉬는 중';
-   else if(trip?.target.zone==='lounge') detail=trip.target.floor?'휴게 공간으로 이동 중':'소파로 이동 중';
-   else if(trip?.mode==='entering') detail='입장 중';
-   else if(trip?.mode==='exiting') detail='퇴장 중';
+   if(resting) motion=seat.floor?'바닥에 앉아 쉬는 중':'소파에서 쉬는 중';
+   else if(trip?.target.zone==='lounge') motion=trip.target.floor?'휴게 공간으로 이동 중':'소파로 이동 중';
+   else if(trip?.mode==='entering') motion='입장 중';
+   else if(trip?.mode==='exiting') motion='퇴장 중';
   }
-  r.detail.textContent=detail;
-  r.node.title=(r.displayLabel||r.agent.label||'이름 없는 세션')+' · '+detail;
-  r.node.setAttribute('aria-label',r.node.title);
+  if(r.detail.textContent!==activity) r.detail.textContent=activity;
+  const title=(r.displayLabel||r.agent.label||'이름 없는 세션')+' · '+activity+(motion?' · '+motion:'');
+  if(r.node.title!==title || r.node.getAttribute('aria-label')!==title){
+   r.node.title=title;
+   r.node.setAttribute('aria-label',title);
+  }
   let action=actionFor(r.agent);
   if(trip) action=trip.mode||'walking';
   else if(resting) action='resting';
@@ -594,7 +598,28 @@ export function createOfficePixiScene({document,host,onSelect,onStatus,now=Date.
  }).catch(e=>{if(destroyed)return;board.dataset.ready='false';status(e);throw e});
  return {
   readyPromise,
-  setSnapshot(next={}){if(!destroyed){if(!started)snapshotBeforeReady=true;snapshot={...next,agents:(next.agents||[]).map(a=>{const id=a.kind==='session'?(a.sessionId||a.id):a.id,t=Date.parse(a.updatedAt);if(Number.isFinite(t)){const last=observedTimes.get(id);if(last!==undefined&&t<last)return observedAgents.get(id)||a;observedTimes.set(id,t)}observedAgents.set(id,a);return a})};updateLounge();revision++;if(started)void paint(revision)}},
+  setSnapshot(next={}){
+   if(destroyed)return;
+   if(!started)snapshotBeforeReady=true;
+   const agents=(next.agents||[]).map(agent=>{
+    const id=agent.kind==='session'?(agent.sessionId||agent.id):agent.id;
+    const previous=observedAgents.get(id);
+    const sameMember=previous && previous.membershipId===agent.membershipId;
+    const time=Date.parse(agent.updatedAt);
+    if(!sameMember)observedTimes.delete(id);
+    if(Number.isFinite(time)){
+     if(sameMember && time<observedTimes.get(id))return previous;
+     observedTimes.set(id,time);
+    }
+    observedAgents.set(id,agent);
+    return agent;
+   });
+   snapshot={...next,agents};
+   updateLounge();
+   revision++;
+   if(started)void paint(revision);
+   return snapshot;
+  },
   setRoom(){if(destroyed)return;resetLounge();revision++;helpers.clear();observedTimes.clear();observedAgents.clear();meetingSlots.clear();trips.clear();for(const id of[...records.keys()])remove(id);retired.clear();snapshot={agents:[]};if(started)void paint(revision)},
   setConnection(next){
    if(destroyed)return;

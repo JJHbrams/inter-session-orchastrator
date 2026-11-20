@@ -102,6 +102,22 @@ export function parseOfficeTranscript(records,provider,{child=false}={}){
  return {state,activity:a,zone:zone(a),updatedAt:updated,detail:state==='completed'?'응답 완료':state==='waiting'?'사용자 입력 대기':state==='failed'?'실행 오류':descriptions[a]||'상태 확인'};
 }
 
+// A completed room-owned chair run is authoritative when the native log is a
+// stale observation of the same request.  Keep the association strict: the
+// run must belong to the current chair membership and the room's newest chair
+// delivery, so an older/replaced request can never mask newer native activity.
+function completedChairRoomObservation(room, member, nativeUpdatedAt) {
+ if (member.role !== 'chair' || room.chair?.session_id !== member.session_id) return null;
+ // RoomStore supplies deliveries and chair runs in creation order.
+ const latestDelivery = (room.deliveries || []).findLast(d => d.membership_id === member.id && ['followup','steer'].includes(d.kind));
+ if (!latestDelivery) return null;
+ const run = (room.chair_runs || []).findLast(r => r.delivery_id === latestDelivery.id);
+ if (run?.status !== 'completed') return null;
+ const runAt = Date.parse(run.updated_at), nativeAt = Date.parse(nativeUpdatedAt);
+ if (!Number.isFinite(runAt) || (Number.isFinite(nativeAt) && runAt < nativeAt)) return null;
+ return {state:'completed', activity:'none', zone:'table', detail:'room chair request completed', source:'room', updatedAt:run.updated_at};
+}
+
 /** Read-only observations scoped to registered identities. No provider tools or writes. */
 export class OfficeObserver{
  constructor({officeRoots,clock=()=>Date.now(),maxFiles=2048,staleMs=120000}={}){
@@ -182,9 +198,24 @@ export class OfficeObserver{
   return found;
  }
  observation(records,provider){const value=parseOfficeTranscript(records,provider);if(['running','waiting','unknown'].includes(value.state)&&(!value.updatedAt||this.clock()-Date.parse(value.updatedAt)>this.staleMs))return{...value,state:'unknown',activity:'none',zone:'table',detail:'최근 상태를 확인할 수 없어요'};return value}
- async snapshot(room){let unavailable=0;const agents=[],active=new Set();for(const member of(room.members||[]).slice(0,32)){if(this.closed)break;active.add(member.provider+':'+member.native_id+':'+norm(member.cwd));if(member.left_at)continue;const found=await this.find(member),fallback=roomOfficeFallback(room,member);if(!found){unavailable++;agents.push(officeAgent({id:member.session_id,sessionId:member.session_id,membershipId:member.id,label:member.alias||member.display_name||'세션',provider:member.provider,role:member.role,...fallback}));continue}
-   const value=this.observation(found.records,member.provider);agents.push(officeAgent({id:member.session_id,sessionId:member.session_id,membershipId:member.id,label:member.alias||member.display_name||'세션',provider:member.provider,role:member.role,...value,source:'transcript'}));agents.push(...await this.children(member,found));
-  }for(const key of this.known.keys())if(!active.has(key))this.known.delete(key);return {roomId:room.id,observedAt:new Date(this.clock()).toISOString(),discussionRevision:discussionRevision(room),agents,diagnostics:{unavailable}}}
+ async snapshot(room){
+  let unavailable=0;
+  const agents=[],active=new Set();
+  for(const member of (room.members||[]).slice(0,32)){
+   if(this.closed)break;
+   active.add(member.provider+':'+member.native_id+':'+norm(member.cwd));
+   if(member.left_at)continue;
+   const found=await this.find(member);
+   const native=found?{...this.observation(found.records,member.provider),source:'transcript'}:null;
+   const value=completedChairRoomObservation(room,member,native?.updatedAt) || native || roomOfficeFallback(room,member);
+   agents.push(officeAgent({id:member.session_id, sessionId:member.session_id, membershipId:member.id,
+    label:member.alias||member.display_name||'세션', provider:member.provider, role:member.role,...value}));
+   if(found)agents.push(...await this.children(member,found));
+   else unavailable++;
+  }
+  for(const key of this.known.keys())if(!active.has(key))this.known.delete(key);
+  return {roomId:room.id,observedAt:new Date(this.clock()).toISOString(),discussionRevision:discussionRevision(room),agents,diagnostics:{unavailable}};
+ }
  observe(room){if(this.closed)return Promise.resolve({roomId:room.id,agents:[],observedAt:new Date(this.clock()).toISOString(),diagnostics:{unavailable:0}});if(this.inFlight.has(room.id))return this.inFlight.get(room.id);const p=this.snapshot(room).finally(()=>this.inFlight.delete(room.id));this.inFlight.set(room.id,p);return p}
  async close(){this.closed=true;await Promise.allSettled([...this.inFlight.values()]);this.cache.clear();this.known.clear();this.index.clear();try{this.db?.close()}catch{}this.db=null}
 }

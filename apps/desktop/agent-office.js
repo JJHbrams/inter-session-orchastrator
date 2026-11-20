@@ -30,7 +30,7 @@ export function createAgentOffice({document, host, onSelect, storage = globalThi
     cards.setAttribute('aria-pressed', String(!!workspace && (collapsed || !workspace.classList.contains('office-cards-hidden'))));
   };
   let sceneController;
-  const dispatch = (method, ...args) => { if (!destroyed) sceneController?.[method]?.(...args); };
+  const dispatch = (method, ...args) => { if (!destroyed) return sceneController?.[method]?.(...args); };
   const onStatus = next => { if (destroyed) return; lastStatus = {...lastStatus, ...(next || {})}; empty.hidden = !lastStatus.error && (lastStatus.visibleCount || 0) > 0; empty.textContent = lastStatus.error ? '작업실을 표시할 수 없어요.' : '참여한 세션이 여기 나타나요.'; setHeader(); };
   const applyPresentation = () => dispatch('setPresentation', presentation());
   const onVisibilityChange = () => { visible = !document.hidden; applyPresentation(); };
@@ -42,5 +42,5 @@ export function createAgentOffice({document, host, onSelect, storage = globalThi
   try { sceneController = sceneFactory({document, host: artboard, onSelect, onStatus, loadPixi}); } catch (error) { onStatus({error}); }
   applyPresentation();
   const readyPromise = Promise.resolve(sceneController?.readyPromise).catch(error => onStatus({error}));
-  return {readyPromise, setSnapshot(next = {}) { const count = Array.isArray(next.agents) ? next.agents.length : 0; if (!count) onStatus({visibleCount: 0, workingCount: 0, error: null}); dispatch('setSnapshot', next); }, setRoom(id) { onStatus({visibleCount: 0, workingCount: 0, error: null}); dispatch('setRoom', id); }, setConnection(next) { connected = !!next; setHeader(); dispatch('setConnection', connected); applyPresentation(); }, destroy() { if (destroyed) return; destroyed = true; document.removeEventListener('visibilitychange', onVisibilityChange); reducedMotion?.removeEventListener?.('change', onReducedMotionChange); sceneController?.destroy?.(); root.remove(); }};
+  return {readyPromise, setSnapshot(next = {}) { const count = Array.isArray(next.agents) ? next.agents.length : 0; if (!count) onStatus({visibleCount: 0, workingCount: 0, error: null}); return dispatch('setSnapshot', next) ?? next; }, setRoom(id) { onStatus({visibleCount: 0, workingCount: 0, error: null}); dispatch('setRoom', id); }, setConnection(next) { connected = !!next; setHeader(); dispatch('setConnection', connected); applyPresentation(); }, destroy() { if (destroyed) return; destroyed = true; document.removeEventListener('visibilitychange', onVisibilityChange); reducedMotion?.removeEventListener?.('change', onReducedMotionChange); sceneController?.destroy?.(); root.remove(); }};
 }

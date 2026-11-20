@@ -39,3 +39,28 @@ test('office snapshots expose only the latest user or speaker discussion marker'
  assert.equal(snapshot.discussionRevision,'user-post');
  await observer.close();
 });
+
+test('completed current chair run overrides stale native activity only for its own delivery', async () => {
+ const directory = await mkdtemp(join(tmpdir(), 'office-')), codex = join(directory, 'codex'), day = join(codex, '2026', '11', '16'), cwd = 'C:/x';
+ await mkdir(day, {recursive:true});
+ await writeFile(join(day, 'root.jsonl'), line({type:'session_meta',payload:{id:'root',cwd}}) + line({type:'event_msg',timestamp:'2026-11-16T00:00:15.884Z',payload:{type:'turn_started'}}));
+ const room={id:'r',members:[{...member('codex','root',cwd),role:'chair'}],deliveries:[{id:'d',membership_id:'m',kind:'followup',created_at:'2026-11-16T00:00:15.000Z'}],chair:{session_id:'s'},chair_runs:[{id:'run',delivery_id:'d',status:'completed',updated_at:'2026-11-16T00:00:16.559Z'}]};
+ const observer=new OfficeObserver({officeRoots:{codex},clock:()=>now});
+ try {
+  const completed=await observer.observe(room);
+  assert.equal(completed.agents[0].state,'completed');
+  assert.equal(completed.agents[0].source,'room');
+  room.chair_runs[0].updated_at='2026-11-16T00:00:15.000Z';
+  const newerTurn=await observer.observe(room);
+  assert.equal(newerTurn.agents[0].state,'running');
+  assert.equal(newerTurn.agents[0].source,'transcript');
+ } finally { await observer.close(); }
+});
+
+test('older chair completion and another membership never mask newer native activity', async () => {
+ const directory = await mkdtemp(join(tmpdir(), 'office-')), codex = join(directory, 'codex'), day = join(codex, '2026', '11', '16'), cwd = 'C:/x';
+ await mkdir(day, {recursive:true});
+ await writeFile(join(day, 'root.jsonl'), line({type:'session_meta',payload:{id:'root',cwd}}) + line({type:'event_msg',timestamp:'2026-11-16T00:00:20.000Z',payload:{type:'turn_started'}}));
+ const room={id:'r',members:[{...member('codex','root',cwd),role:'chair'}],deliveries:[{id:'old',membership_id:'m',kind:'followup',created_at:'2026-11-16T00:00:10.000Z'},{id:'new',membership_id:'m',kind:'followup',created_at:'2026-11-16T00:00:19.000Z'}],chair:{session_id:'s'},chair_runs:[{id:'run',delivery_id:'old',status:'completed',updated_at:'2026-11-16T00:00:21.000Z'},{id:'other',delivery_id:'foreign',status:'completed',updated_at:'2026-11-16T00:00:22.000Z'}]};
+ const snapshot=await new OfficeObserver({officeRoots:{codex},clock:()=>now}).observe(room); assert.equal(snapshot.agents[0].state,'running'); assert.equal(snapshot.agents[0].source,'transcript');
+});

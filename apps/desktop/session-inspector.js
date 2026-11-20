@@ -1,5 +1,6 @@
 import {deliveryPresentation} from './delivery-status.js';
 import {modelCaption} from './participant-settings-ui.js';
+import {brief} from './office-pixi-model.js';
 
 const labels={queued:'요청 대기',claimed:'전달 준비',submitting:'전달 중',accepted:'접수됨',running:'응답 중',unknown:'결과 확인',blocked:'전달 보류',failed:'응답 실패',cancelled:'취소됨'};
 const node=(doc,tag,value,cls)=>{const el=doc.createElement(tag);if(value)el.textContent=value;if(cls)el.className=cls;return el;};
@@ -23,7 +24,15 @@ function runningActivity(room,pending,ownedChair){
  return ['response','응답 중'];
 }
 
-export function sessionPresentation(room,member){
+const observedPresentation=observed=>{
+ if(!observed)return null;
+ const state=observed.state||'idle',activity=observed.activity||'none';
+ const severity=['waiting','unknown'].includes(state)?'warning':state==='failed'?'error':state==='running'?'working':'neutral';
+ return {label:brief(observed),state,severity,activity,active:state==='running'&&activity!=='none'};
+};
+const roomContextLabel=(state,label)=>({queued:'요청 대기',claimed:'요청 전달 중',submitting:'요청 전달 중',accepted:'요청 접수됨',running:`방 요청 · ${label}`,unknown:`복구 · ${label}`,blocked:`복구 · ${label}`,failed:`복구 · ${label}`,settings:`설정 · ${label}`,initializing:`연결 · ${label}`})[state]||'';
+
+export function sessionPresentation(room,member,observed){
  const ownedChair=!!room.chair&&(member.session_id===room.chair.session_id||member.id==='chair'),deliveries=room.deliveries.filter(d=>d.membership_id===member.id&&['followup','steer'].includes(d.kind)),writerBlocker=member.writerBlocker||null;
  const localBlocker=writerBlocker?.roomId===room.id?{id:writerBlocker.deliveryId,request_id:writerBlocker.requestId,state:writerBlocker.state,blocked_reason:writerBlocker.reason}:null;
  const pending=localBlocker||['running','unknown','submitting','accepted','claimed','queued','blocked'].map(state=>deliveries.find(d=>d.state===state)).find(Boolean)||(deliveries.at(-1)?.state==='failed'?deliveries.at(-1):null);
@@ -36,6 +45,7 @@ export function sessionPresentation(room,member){
  }
  if(ownedChair&&room.chair.status!=='ready'){state=room.chair.status;label=state==='initializing'?'생성 중':'연결 실패';severity=state==='initializing'?'neutral':'error';reason=room.chair.error||'별도 좌장을 준비하고 있어요.';}
  if(control){state='settings';label=control.status==='unknown'?'설정 확인':'설정 중';severity=control.status==='unknown'?'warning':'neutral';reason=control.error||'원래 세션의 모델 설정을 확인하고 있어요.';}
+ const roomState=state,roomLabel=label;
  if(member.read_only){state='read_only';label='읽기 전용';severity='neutral';reason='대화와 자료를 조회할 수 있지만 실행 요청은 받지 않아요.';}
  if(member.left_at){state='left';label='이탈';severity='neutral';reason='이 세션은 토론장에서 나갔어요. 기존 발언과 기록은 유지돼요.';}
  let activity=({queued:'queued',claimed:'delivery',submitting:'delivery',accepted:'accepted',initializing:'setup',settings:severity==='warning'?'attention':'settings',unknown:'attention',blocked:'attention',failed:'error'}[state]||'idle');
@@ -46,14 +56,24 @@ export function sessionPresentation(room,member){
  const caption=ownedChair?`${room.chair.model||'CLI 기본 모델'} · ${room.chair.effort||'기본 effort'}`:modelCaption(member),nativeChat=capabilitiesFor(member).transport==='orca-native-chat',directClaude=capabilitiesFor(member).transport==='claude-direct'&&member.mode==='resume';
  const settingsAllowed=!nativeChat&&!directClaude&&!room.archived_at&&!member.left_at&&!member.read_only&&(ownedChair?room.chair.status==='ready':['codex','claude'].includes(member.provider)&&member.mode==='live_attach'&&!!member.handle&&!!member.incarnation);
  const settingsReason=settingsAllowed?'':directClaude?'Claude 직접 연결은 원래 CLI 설정을 따름':nativeChat?'기존 Orca 채팅의 모델 설정은 이 토론장에서 변경하지 않아요.':room.archived_at?'보관된 토론장이에요.':member.left_at?'이탈한 세션이에요.':member.read_only?'읽기 전용 세션이에요.':ownedChair?'좌장 연결이 준비된 뒤 설정할 수 있어요.':'현재 실행 중인 세션과의 연결을 먼저 확인해줘.';
- return {state,label,severity,reason,hint,caption,ownedChair,pending,writerBlocker,settingsAllowed,settingsReason,directClaude,activity,active};
+ const avatar=observedPresentation(observed);
+ const context=[];
+ const roomContext=roomContextLabel(roomState,roomLabel);
+ if(roomContext && roomLabel!==(avatar?.label||label))context.push(roomContext);
+ if(member.read_only && avatar)context.push('권한: 읽기 전용');
+ return {state,label,severity,reason,hint,caption,ownedChair,pending,writerBlocker,settingsAllowed,settingsReason,directClaude,activity,active,avatar,card:avatar||{label,state,severity,activity,active},contextLabel:context.join(' · ')};
 }
 
 export function renderSessionDetail({document,room,member,view,avatar,actions}){
  const root=node(document,'div','','session-detail'),header=node(document,'div','','session-detail-hero'),identity=node(document,'div','','session-detail-identity');
  header.append(avatar(member));identity.append(node(document,'strong',member.alias||member.display_name||'세션'),node(document,'span',`${member.provider} · ${view.ownedChair?'좌장':'참여 세션'}`));header.append(identity);root.append(header);
  const unknown=(room.chair_runs||[]).filter(r=>view.ownedChair&&r.status==='unknown');
- const status=node(document,'div','','session-state '+view.severity);status.append(node(document,'span',view.label,'session-state-label'),node(document,'p',(unknown.length?'이전 실행 결과를 확인한 뒤 계속할 수 있어요.':view.reason)||(view.state==='running'?'실제 응답 생성을 확인했어요.':view.state==='queued'?'아직 실행이 시작되지 않았어요.':view.ownedChair?'이 토론장을 맡는 별도 좌장이에요.':'새 요청을 받을 준비가 됐어요.')));root.append(status);
+ const primary=view.card||view,status=node(document,'div','','session-state '+primary.severity);
+ status.append(node(document,'span',primary.label,'session-state-label'));
+ const reason=unknown.length?'이전 실행 결과를 확인한 뒤 계속할 수 있어요.':view.reason;
+ if(view.contextLabel)status.append(node(document,'p',view.contextLabel,'session-state-context'));
+ if(reason)status.append(node(document,'p',reason));
+ root.append(status);
  const section=(title,kicker)=>{const el=node(document,'section','','session-detail-section'),heading=node(document,'div','','session-section-heading');heading.append(node(document,'h3',title),node(document,'span',kicker,'session-section-kicker'));el.append(heading);root.append(el);return el;};
  const button=(label,action,{disabled=false,title='',className=''}={})=>{const el=node(document,'button',label,'session-action '+className);el.type='button';el.disabled=disabled;el.title=title;el.onclick=async()=>{el.disabled=true;try{await action();}catch(error){feedback.hidden=false;feedback.textContent=error.message||'요청을 완료하지 못했어요.';}finally{if(el.isConnected)el.disabled=disabled;}};return el;};
  const model=section('모델 · effort','MODEL'),values=node(document,'div','','session-model-values');

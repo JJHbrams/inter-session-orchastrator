@@ -54,6 +54,9 @@ test('long-idle participants rest together, then leave the sofa for discussion o
   const phases=new Set();
   advance(() => [claude,codex].every(a => state(a.id).resting==='true'), () => phases.add(state('codex').transition));
   assert.ok(phases.has('walking') && phases.has('loungeSitting'));
+  const restingActor=f.host.querySelector('[data-agent-id="codex"]');
+  assert.equal(restingActor.querySelector('.office-agent-detail').textContent,'대기 중');
+  assert.match(restingActor.getAttribute('aria-label'),/대기 중 · 소파에서 쉬는 중/);
   assert.notEqual(state('claude').seatX,state('codex').seatX);
   const speaking = {...chair,state:'running',activity:'synthesis'};
   const terminal = {...codex,state:'running',zone:'server',activity:'terminal'};

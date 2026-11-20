@@ -1,8 +1,8 @@
-/** Isolated real-Pixi renderer probe. No coordinator/provider mutations. */
+/** Exercises the real renderer and an HTTP-created fixture in the disposable smoke profile. */
 export async function pixiSmokeInPage(){
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const until=async test=>{const end=Date.now()+10000;while(Date.now()<end){if(test())return true;await wait(40)}return false};
- const result={officePixiReady:false,officeIdleAnimated:false,officePixiFrames:false,officeChairCrowned:false,officeChairFacingParticipants:false,officeSeatedParticipants:false,officeSceneTransitions:false,officeEntryAnimated:false,officeExitAnimated:false,officeWorkSeated:false,officeIdleRegistrationStable:false,officeWorkHeadScaleStable:false,officeFloorCollisionFree:false,officeObjectOcclusion:false,officeDockTransitions:false,officeCrownAnchored:false,officeObservedLayout:false,officeCanonicalProduction:false};
+ const result={officePixiReady:false,officeIdleAnimated:false,officePixiFrames:false,officeChairCrowned:false,officeChairFacingParticipants:false,officeSeatedParticipants:false,officeSceneTransitions:false,officeEntryAnimated:false,officeExitAnimated:false,officeWorkSeated:false,officeIdleRegistrationStable:false,officeWorkHeadScaleStable:false,officeFloorCollisionFree:false,officeObjectOcclusion:false,officeDockTransitions:false,officeCrownAnchored:false,officeObservedLayout:false,officeCanonicalProduction:false,officeCanonicalStatus:false};
  result.officePixiReady=await until(()=>{const c=document.querySelector('#agentOffice canvas[data-renderer="pixi"]');return c?.dataset.ready==='true'&&c.width>0&&c.height>0});
  if(!result.officePixiReady)return result;
  const office = document.querySelector('#agentOffice .agent-office');
@@ -136,5 +136,25 @@ export async function pixiSmokeInPage(){
    result.officeTransitionDetails={settled,walked,worked,returned,exiting,removed,elapsedMs:Date.now()-transitionStart,frames:Number(canvas.dataset.frame||0)-transitionFrame,atWork,atReturn};
   }
  }finally{clearInterval(monitorTimer);window.removeEventListener('error',runtimeError);probe?.destroy();host?.remove()}
+ const bootstrap=await fetch('/api/bootstrap',{credentials:'same-origin',cache:'no-store'}),{csrf}=await bootstrap.json();
+ const request=async(path,body)=>{const response=await fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)}),data=await response.json();if(!response.ok)throw Error(data.error||'SMOKE_OFFICE_STATUS_SETUP');return data};
+ const room=await request('/api/rooms',{name:'Packaged office status smoke'});
+ const registered=await request('/api/sessions',{provider:'codex',host:'packaged-smoke',nativeId:'packaged-office-status',cwd:'C:/packaged-office-status',profile:'smoke',displayName:'Packaged status',mode:'live_attach',verified:true,capabilities:{followup:true}});
+ const member=await request(`/api/rooms/${encodeURIComponent(room.id)}/join`,{sessionId:registered.session.id,readOnly:false});
+ const provision=await request(`/api/rooms/${encodeURIComponent(room.id)}/provision`,{sessionId:registered.session.id});
+ await request(`/api/rooms/${encodeURIComponent(room.id)}/messages`,{body:'Packaged status smoke request',kind:'followup',targets:[member.id],requestKey:'packaged-office-status'});
+ const claimed=await fetch('/mcp/room_inbox',{method:'POST',headers:{Authorization:`Bearer ${provision.token}`,'Content-Type':'application/json'},body:'{}'});
+ if(!claimed.ok)throw Error('SMOKE_OFFICE_STATUS_CLAIM');
+ const roomListed=await until(()=>document.querySelector(`[data-room-id="${CSS.escape(room.id)}"] .room-link`));
+ const roomLink=roomListed?document.querySelector(`[data-room-id="${CSS.escape(room.id)}"] .room-link`):null;
+ if(!roomLink)throw Error('SMOKE_OFFICE_STATUS_ROOM');
+ roomLink.click();
+ const card=()=>document.querySelector(`.participant[data-session-key="${CSS.escape(registered.session.id)}"] .session-status`);
+ const avatar=()=>[...document.querySelectorAll('#agentOffice .office-agent')].find(node=>node._agent?.sessionId===registered.session.id)?.querySelector('.office-agent-detail');
+ const officeSnapshot=async()=>{const response=await fetch(`/api/rooms/${encodeURIComponent(room.id)}/office`,{credentials:'same-origin',cache:'no-store'});return response.ok?response.json():null};
+ const canonicalStatus=await until(()=>card()?.textContent.trim()==='확인 대기'&&avatar()?.textContent.trim()==='확인 대기');
+ const snapshot=await officeSnapshot(),fallback=snapshot?.agents?.find(agent=>agent.sessionId===registered.session.id);
+ result.officeCanonicalStatus=canonicalStatus&&fallback?.source==='room'&&fallback?.state==='waiting'&&fallback?.detail==='room request delivery pending';
+ result.officeCanonicalStatusDetails={card:card()?.textContent.trim()||null,avatar:avatar()?.textContent.trim()||null,fallback:fallback?{source:fallback.source,state:fallback.state,detail:fallback.detail}:null};
  return result;
 }

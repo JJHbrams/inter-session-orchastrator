@@ -32,3 +32,14 @@ test('attention, errors, unknown settings and inactive members never animate as 
  for(const m of [{...member,read_only:1},{...member,left_at:'now'},{...member,modelSettings:{control:{status:'unknown',error:'확인 필요'}}}]){const r=room();r.deliveries=[{membership_id:'peer',kind:'followup',state:'running'}];const v=sessionPresentation(r,m);assert.equal(v.active,false);}
  assert.equal(sessionPresentation(room(),member).activity,'idle');assert.equal(sessionPresentation(room(),member).active,false);
 });
+
+test('live avatar activity is primary while room delivery and read-only state remain explicit',()=>{
+ const r=room();r.deliveries=[{membership_id:'peer',kind:'followup',state:'running'}];
+ const observed={state:'running',activity:'coding'};
+ const v=sessionPresentation(r,{...member,read_only:1},observed);
+ assert.equal(v.card.label,'파일 편집 중');assert.equal(v.card.state,'running');assert.equal(v.card.severity,'working');assert.equal(v.card.activity,'coding');
+ assert.match(v.contextLabel,/방 요청 · 응답 중/);assert.match(v.contextLabel,/권한: 읽기 전용/);
+ const detail=mount(r,{...member,read_only:1});
+ const observedDetail=renderSessionDetail({document:detail.document,room:r,member:{...member,read_only:1},view:v,avatar:()=>detail.document.createElement('span'),actions:{settings:()=>{},output:()=>{},automation:()=>{},provision:()=>{},leave:()=>{},recheck:()=>{},reconcile:()=>{}}});
+ assert.match(observedDetail.element.textContent,/파일 편집 중/);assert.match(observedDetail.element.textContent,/방 요청 · 응답 중/);assert.match(observedDetail.element.textContent,/권한: 읽기 전용/);
+});

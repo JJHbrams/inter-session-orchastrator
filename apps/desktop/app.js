@@ -30,7 +30,7 @@ const attachmentViewer=createAttachmentViewer({document,authenticate:()=>api.aut
 let agendaUI;
 const appUpdatesUI=createAppUpdatesUI({document,request:req,bridge:globalThis.sessionRoomsDesktop,hasPendingInput:()=>Boolean($('#body')?.value.trim())||[...draftBodies.values()].some(body=>body.trim())||attachmentComposer?.hasDrafts?.()===true||Boolean(pendingSend)});
 const agentOffice=createAgentOffice({document,host:$('#agentOffice'),onSelect:selection=>{if(!current)return;const members=sessionMembers(current),member=members.find(m=>(selection.sessionId&&m.session_id===selection.sessionId)||(selection.membershipId&&m.id===selection.membershipId)||(selection.parentId&&m.session_id===selection.parentId))||members.find(m=>m.role==='chair'&&(selection.id?.startsWith('chair:')||selection.parentId?.startsWith('chair:')));if(member){showMemberDetail(memberKey(member));$('.inspector').classList.add('open');$('.details-toggle')?.setAttribute('aria-expanded','true');}}});
-const officeController=createOfficeController({document,office:agentOffice,request:req});
+const officeController=createOfficeController({document,office:agentOffice,request:req,onSnapshot:()=>{if(!current)return;renderParticipants();renderMemberDetail();}});
 const channelNav=createChannelNav();
 const text=(tag,value,cls)=>{const x=document.createElement(tag);x.textContent=value;if(cls)x.className=cls;return x};
 function actionIcon(name){
@@ -207,7 +207,7 @@ function showMemberDetail(key){
 function renderMemberDetail(){
  const detail=$('#memberDetail'),m=current&&sessionMembers(current).find(member=>memberKey(member)===selectedSessionKey);
  if(!m){memberDetailSignature='';detail.replaceChildren(text('div','카드를 선택하면 모델 설정과 연결 상태를 확인할 수 있어요.','session-inspector-empty'));return;}
- const roomId=current.id,view=sessionPresentation(current,m),signature=JSON.stringify({roomId,archived:current.archived_at,paused:current.paused_at,member:m,view,runs:view.ownedChair?current.chair_runs:null});
+ const roomId=current.id,view=sessionPresentation(current,m,officeController.agentFor(roomId,m)),signature=JSON.stringify({roomId,archived:current.archived_at,paused:current.paused_at,member:m,view,runs:view.ownedChair?current.chair_runs:null});
  if(signature===memberDetailSignature)return;memberDetailSignature=signature;
  const stillSelected=()=>current?.id===roomId&&selectedSessionKey===memberKey(m),refresh=()=>current?.id===roomId&&openRoom(roomId,false);
  const action=async callback=>{try{if(!stillSelected())return;await callback();}catch(e){if(stillSelected()&&rendered?.element.isConnected){rendered.feedback.hidden=false;rendered.feedback.textContent=e.message;}}};
@@ -227,16 +227,16 @@ function chairOnboarding(chair,onConfigure){
  const notice=document.createElement('section');notice.className='chair-onboarding';notice.dataset.state=chair?.status||'missing';notice.append(text('strong',state.title),text('p',state.message));if(state.action){const action=text('button',state.action);action.type='button';action.disabled=!active();action.onclick=onConfigure;notice.append(action);}return notice;
 }
 function renderParticipants() {
- const members=sessionMembers(current),views=members.map(m=>sessionPresentation(current,m));
- const signature=JSON.stringify({room:current.id,archived:current.archived_at,paused:current.paused_at,members:current.members,creations:current.sessionCreations,chair:current.chair,runs:current.chair_runs,selectedSessionKey,deliveries:current.deliveries.filter(d=>!['completed','cancelled'].includes(d.state)),activities:views.map(v=>[v.activity,v.label])});
+ const members=sessionMembers(current),views=members.map(m=>sessionPresentation(current,m,officeController.agentFor(current.id,m)));
+ const signature=JSON.stringify({room:current.id,archived:current.archived_at,paused:current.paused_at,members:current.members,creations:current.sessionCreations,chair:current.chair,runs:current.chair_runs,selectedSessionKey,deliveries:current.deliveries.filter(d=>!['completed','cancelled'].includes(d.state)),activities:views.map(v=>[v.card.activity,v.card.label,v.card.state,v.contextLabel])});
  if(signature===participantRenderSignature)return;participantRenderSignature=signature;
  const area=$('#participants'),chairArea=$('#chairProfile');area.replaceChildren();chairArea.replaceChildren();
  for(const [index,m] of members.entries()){
-  const view=views[index],selected=selectedSessionKey===memberKey(m),b=text('button','','participant'+(view.state==='running'?' generating':'')+(view.active?' activity-active':'')+(selected?' selected':''));
-  applySessionColor(b,m);b.type='button';b.dataset.state=view.state;b.dataset.activity=view.activity;b.dataset.sessionKey=memberKey(m);b.setAttribute('aria-pressed',String(selected));b.setAttribute('aria-controls','memberDetail');
+  const view=views[index],card=view.card,selected=selectedSessionKey===memberKey(m),b=text('button','','participant'+(card.state==='running'?' generating':'')+(card.active?' activity-active':'')+(selected?' selected':''));
+  applySessionColor(b,m);b.type='button';b.dataset.state=card.state;b.dataset.activity=card.activity;b.dataset.sessionKey=memberKey(m);b.setAttribute('aria-pressed',String(selected));b.setAttribute('aria-controls','memberDetail');
   const identity=text('span','','participant-identity'),name=text('span','','participant-name');name.append(text('strong',memberName(m)),text('span',providerName(m)+(view.ownedChair?' · 좌장':''),'provider-badge'));identity.append(avatar(m),name);b.append(identity);
-  b.append(text('span',view.caption,'participant-model-caption'));const location=sessionLocation({...m,cwd:m.cwd||(view.ownedChair?current.chair?.cwd||current.cwd:null)}),project=text('span',location.label,'participant-project');project.title=location.path;b.append(project);b.append(text('span',view.label,'session-status '+view.severity+(view.severity==='working'?' ok':'')));
-  b.title=memberName(m)+' · '+view.hint;b.onclick=()=>showMemberDetail(memberKey(m));(view.ownedChair?chairArea:area).append(b);
+  b.append(text('span',view.caption,'participant-model-caption'));const location=sessionLocation({...m,cwd:m.cwd||(view.ownedChair?current.chair?.cwd||current.cwd:null)}),project=text('span',location.label,'participant-project');project.title=location.path;b.append(project);b.append(text('span',card.label,'session-status '+card.severity+(card.severity==='working'?' ok':'')));if(view.contextLabel)b.append(text('span',view.contextLabel,'participant-context'));
+  b.title=memberName(m)+' · '+card.label+(view.contextLabel?' · '+view.contextLabel:'')+' · '+view.hint;b.onclick=()=>showMemberDetail(memberKey(m));(view.ownedChair?chairArea:area).append(b);
  }
  for(const creation of current.sessionCreations||[]){if(creation.status==='ready')continue;const card=memberButton('',()=>createSession(creation)),location=sessionLocation(creation);card.className='participant session-pending';card.dataset.state=creation.status==='failed'?'failed':'initializing';card.append(text('strong',`새 ${creation.provider==='codex'?'Codex':'Claude'} 세션`),text('span',location.label,'participant-project'),text('span',creation.status==='failed'?'생성 확인 필요':'연결 준비 중','session-status warning'));card.title=location.path;area.append(card);}
 
