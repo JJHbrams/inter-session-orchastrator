@@ -19,11 +19,11 @@ test('source meeting chair remains the source when the requested target is devel
  const r={agent:{id:'opaque',kind:'session',provider:'claude',state:'running',activity:'coding'},displayStation:{x:57,y:41.9,station:'development'},lastFacing:'back-right'};
  const a=canonicalActor(r,{stage:rise,elapsed:225},100);assert.equal(a.seat,'meeting');assert.equal(a.meetingMirror,true);assert.equal(a.phase,'standing');assert.equal(a.phaseProgress,.5);assert.equal(a.observedState,'running');assert.ok(target);
 });
-test('southeast canonical departure takes the clear right-hand floor route to both primary work targets',()=>{
- const southeast=canonicalSeatSpec({x:64,y:86,seat:true,facing:'back-left'}),departure=canonicalDeparture(southeast),terminalApproach={x:89,y:65},targets=[{x:75,y:46},terminalApproach];
+test('southeast canonical departure clears the table and partition on the way to the revised terminals',()=>{
+ const southeast=canonicalSeatSpec({x:64,y:86,seat:true,facing:'back-left'}),departure=canonicalDeparture(southeast),terminalApproach={x:85.8,y:52.5},targets=[{x:80.4,y:44},terminalApproach];
  assert.deepEqual(departure.at(-1).to,southeast.stand);
- for(const target of targets){const route=floorPath(southeast.stand,target),points=[southeast.stand,...route];assert.deepEqual(route,[target]);for(let index=1;index<points.length;index++){assert.equal(canStand(points[index-1]),true);assert.equal(segmentClear(points[index-1],points[index]),true)}}
- assert.equal(canStand({x:85.5,y:55.5}),false);
+ const route=floorPath(southeast.stand,terminalApproach);assert.deepEqual(route,[{x:70,y:66},terminalApproach]);assert.equal(segmentClear(southeast.stand,terminalApproach),false);
+ for(const target of targets){const points=[southeast.stand,...floorPath(southeast.stand,target)];for(let index=1;index<points.length;index++){assert.equal(canStand(points[index-1]),true);assert.equal(segmentClear(points[index-1],points[index]),true)}}
  assert.equal(canStand(terminalApproach),true);
 });
 test('actual movement heading and unknown pose do not fabricate observed state',()=>{
