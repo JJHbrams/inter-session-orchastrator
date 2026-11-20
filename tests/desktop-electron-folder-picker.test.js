@@ -78,7 +78,15 @@ async function rendererSmokeResult(chooseDirectory) {
     document: { readyState: 'complete', querySelector: () => ({children:[{}]}) },
     setTimeout, clearTimeout,
     Image: class { constructor(){this.naturalWidth=2048;} set src(_value){queueMicrotask(()=>this.onload?.());} },
-    fetch: async () => ({ ok: true }),
+    fetch: async (path, options) => {
+      if (path === '/api/bootstrap') return {ok:true,json:async () => ({csrf:'smoke-fixture'})};
+      if (path.includes('/permissions/')) {
+        assert.equal(options.method,'POST');
+        assert.equal(options.headers['X-CSRF-Token'],'smoke-fixture');
+        return {ok:false,status:409};
+      }
+      return {ok:true};
+    },
     window: { sessionRoomsDesktop: { chooseDirectory } }
   });
 }
@@ -90,6 +98,7 @@ test('renderer smoke accepts Electron-wrapped invalid-request errors only', asyn
   assert.equal(wrapped.officeCrownAnchored, true);
   assert.equal(wrapped.officeObservedLayout, true);
   assert.equal(wrapped.folderPickerGuarded, true);
+  assert.equal(wrapped.permissionApprovalAuthorized, true);
   const untrusted = await rendererSmokeResult(async () => { throw new Error("Error invoking remote method 'session-rooms:choose-directory': Error: DIRECTORY_PICKER_UNTRUSTED_SENDER"); });
   assert.equal(untrusted.folderPickerGuarded, false);
 });
