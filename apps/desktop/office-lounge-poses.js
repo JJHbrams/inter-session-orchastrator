@@ -9,21 +9,35 @@ const slots = [
 
 export const LOUNGE_SEATS = Object.freeze(slots.map(seat=>Object.freeze({...seat,approach:Object.freeze({...seat.approach}),contact:Object.freeze({...seat.contact}),occlusion:Object.freeze([...seat.occlusion])})));
 
-const frontFrame = Object.freeze({claude:0,codex:0});
-const blinkFrame = Object.freeze({claude:4,codex:4});
-const frameFor = (provider,phaseMs) => phaseMs%4200>=3880 ? blinkFrame[provider] : frontFrame[provider];
 const validProvider = provider => provider === 'claude' ? 'claude' : 'codex';
+const sideFor = facing => facing === 'front-right' ? 'right' : 'left';
+const sofaPose = Object.freeze({
+ left:Object.freeze({index:0,mirror:true}),
+ right:Object.freeze({index:0,mirror:false})
+});
+const centeredAnchor = Object.freeze({x:.5,y:1});
+
+export const LOUNGE_FLOOR_ASSETS = Object.freeze({
+ claude:Object.freeze({asset:'claude-floor-rest',url:'/assets/office/claude-floor-rest-v1.png',size:Object.freeze([1223,1286]),frame:Object.freeze([216,152,759,909]),scale:.08}),
+ codex:Object.freeze({asset:'codex-floor-rest',url:'/assets/office/codex-floor-rest-v1.png',size:Object.freeze([1312,1199]),frame:Object.freeze([359,214,592,777]),scale:.1})
+});
 
 export function loungeSpritePose(seat,provider,phaseMs=0){
  const resolved=typeof seat==='number'?LOUNGE_SEATS[seat]:seat;
  if(!resolved||resolved.zone!=='lounge')throw Error('loungeSpritePose requires a lounge seat');
- const key=validProvider(provider),asset=`${key}-seated`,index=frameFor(key,Math.max(0,Number(phaseMs)||0)),[,,width,height]=OFFICE_ACTION_ASSETS[asset].frames[index];
+ const key=validProvider(provider),side=sideFor(resolved.facing),kind=resolved.floor?'floor':'sofa';
+ if(kind==='floor'){
+  const floor=LOUNGE_FLOOR_ASSETS[key],frame=Object.freeze({x:floor.frame[0],y:floor.frame[1],width:floor.frame[2],height:floor.frame[3]});
+  return Object.freeze({asset:floor.asset,url:floor.url,index:0,row:0,column:0,pose:kind,facing:side==='left'?'front-left':'front-right',anchor:centeredAnchor,scale:floor.scale,referenceWidth:LOUNGE_REFERENCE_WIDTH,sourceSize:floor.size,frame,contact:resolved.contact||Object.freeze({x:resolved.x,y:resolved.y}),mirror:side==='left'});
+ }
+ const asset=`${key}-seated`,visual=sofaPose[side],index=visual.index,[,,width,height]=OFFICE_ACTION_ASSETS[asset].frames[index];
  return Object.freeze({
   asset,index,row:Math.floor(index/4),column:index%4,
-  anchor:Object.freeze({x:.5,y:1}),
-  scale:.31,referenceWidth:LOUNGE_REFERENCE_WIDTH,
+  pose:kind,facing:side==='left'?'front-left':'front-right',
+  anchor:centeredAnchor,
+  scale:.26,referenceWidth:LOUNGE_REFERENCE_WIDTH,
   frame:Object.freeze({width,height}),
-  contact:resolved.contact,mirror:false
+  contact:resolved.contact||Object.freeze({x:resolved.x,y:resolved.y}),mirror:visual.mirror
  });
 }
 
