@@ -24,6 +24,7 @@ test('terminal sessions and helpers stop in view behind the lounge partition', (
  const server = { zone: 'server', activity: 'terminal' };
  const stations = Array.from({ length: 4 }, (_, i) => stationSpot(server, i));
  for (const station of stations) assert.ok(hasClearTerminalView(station));
+ for (const extra of stations.slice(1)) assert.ok(metric(extra,SERVER_STANDING_POSITION)>=16);
  assert.equal(hasClearTerminalView({x:85, y:65}), false);
  const helpers = createProductionHelpers();
  const parents = new Map([['run', { ...SERVER_STANDING_POSITION, zone: 'server' }]]);

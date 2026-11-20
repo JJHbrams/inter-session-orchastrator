@@ -1,5 +1,5 @@
 import {canStand,floorPath} from './office-scene-space.js';
-import {hasClearTerminalView} from './office-scene-occlusion.js';
+import {hasClearTerminalView, SERVER_STANDING_POSITION} from './office-scene-occlusion.js';
 export {canStand,floorPath};
 export const floorPoint=canStand;
 export const OFFICE_ANCHORS={door:[15,80],library:[25.7,47.2],development:[57,41.9],server:[86.34,43.67],table:[55,67]};
@@ -57,7 +57,34 @@ export function brief(a){if(a.state==='queued')return '요청 대기';if(ATTENTI
 const overflowPoints=new Map();
 export function stationSpot(a,index=0,anchors=OFFICE_ANCHORS){
  const name=['library','development','server'].includes(a.zone)?a.zone:'library',base=WORK_STATIONS[name],anchor=anchors[name],valid=Array.isArray(anchor)&&anchor.length>=2&&anchor.slice(0,2).every(Number.isFinite),x=valid?anchor[0]:base.x,y=valid?anchor[1]:base.y;
- if(index>0){const key=`${name}:${x}:${y}`;if(!overflowPoints.has(key)){const offsets={library:[[-6.2,10.8],[6.3,10.8],[0,19]],development:[[-6.5,9.1],[7,9.1],[0,18]],server:[[-5.5,8.5],[6,8.5],[-10,9]]}[name],preferred=offsets.map(([dx,dy])=>({x:x+dx,y:y+dy})),grid=[];for(let gy=44;gy<=92;gy+=2)for(let gx=16;gx<=94;gx+=2)grid.push({x:gx,y:gy});grid.sort((a,b)=>distance(a,{x,y})-distance(b,{x,y}));const points=[];for(const p of [...preferred,...grid])if(distance(p,{x,y})>=16&&points.every(q=>distance(p,q)>=16)&&reachable(p)&&(name!=='server'||hasClearTerminalView(p)))points.push(p);overflowPoints.set(key,points);}const target=overflowPoints.get(key)[index-1];if(!target)return null;return{...target,zone:name,station:name,secondary:true,facing:({library:'front',development:'back-left',server:'back-right'})[name],seat:false,approach:{...target,zone:name}};}
+ if (index > 0) {
+  const key = [name, x, y].join(':');
+  if (!overflowPoints.has(key)) {
+   const offsets = {
+    library: [[-6.2,10.8], [6.3,10.8], [0,19]],
+    development: [[-6.5,9.1], [7,9.1], [0,18]],
+    server: [[6,8.5], [-11,1], [-6,10]]
+   }[name];
+   const preferred = offsets.map(([dx,dy]) => ({x:x+dx, y:y+dy}));
+   const grid = [];
+   for (let gy=44; gy<=92; gy+=2) for (let gx=16; gx<=94; gx+=2) grid.push({x:gx,y:gy});
+   grid.sort((a,b) => distance(a,{x,y}) - distance(b,{x,y}));
+   // The primary terminal worker can be seated at the desk or standing at the racks.
+   const reserved = name === 'server' ? [{x,y}, SERVER_STANDING_POSITION] : [{x,y}];
+   const places = [];
+   for (const point of [...preferred,...grid]) {
+    if (name === 'server' && !hasClearTerminalView(point)) continue;
+    if (reserved.some(other => distance(point,other)<16) || !reachable(point)) continue;
+    places.push(point);
+    reserved.push(point);
+   }
+   overflowPoints.set(key,places);
+  }
+  const target = overflowPoints.get(key)[index-1];
+  if (!target) return null;
+  const facing = {library:'front',development:'back-left',server:'back-right'}[name];
+  return {...target,zone:name,station:name,secondary:true,facing,seat:false,approach:{...target,zone:name}};
+ }
  const dx=x-base.x,dy=y-base.y,candidates=[{x:base.approach.x+dx,y:base.approach.y+dy},base.approach,...FLOOR_NODES],approach=candidates.find(reachable)||base.approach;
  return{x,y,zone:name,station:name,secondary:false,facing:({library:'front',development:'back-left',server:'back-right'})[name],seat:true,approach:{...approach,zone:name}};
 }
