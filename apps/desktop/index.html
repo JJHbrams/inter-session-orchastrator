@@ -29,7 +29,8 @@
       </section>
       <div class="content">
         <article class="conversation">
-          <div id="error" role="alert"></div>
+          <div class="conversation-notices"><div id="error" role="alert"></div>
+          <section id="pendingPermissions" class="pending-permissions" aria-label="승인 대기 작업" hidden></section></div>
           <div id="agendaCard" class="agenda-card" hidden></div><div id="timeline" class="timeline" aria-live="polite"><div class="empty"><h2>공유 대화를 시작하세요</h2><p>토론장을 만들고 정확히 등록된 세션을 초대하면, 원문·수신자·전달 증거를 한곳에서 확인할 수 있습니다.</p></div></div>
           <form id="composer" class="composer"><label>전달 방식<select id="kind"><option value="post">게시</option><option value="notify">알림</option><option value="followup" selected>질문 / 실행 요청</option><option value="steer">명시적 steer</option></select></label><label class="message-label">메시지<textarea id="body" required maxlength="8000" placeholder="@이름으로 지정하거나 좌장에게 맡겨보세요" aria-controls="mentionMenu" aria-expanded="false" aria-autocomplete="list"></textarea><div id="mentionMenu" class="mention-menu" role="listbox" aria-label="참여자 멘션 후보" hidden></div></label><div id="recipientPreview" class="recipient-preview" aria-live="polite"></div><div class="composer-footer"><span id="composeNote">@이름으로 지정 · 멘션이 없으면 좌장이 내용을 보고 필요한 참여자에게 전달해요</span><button class="accent" type="submit">보내기</button></div></form>
         </article>

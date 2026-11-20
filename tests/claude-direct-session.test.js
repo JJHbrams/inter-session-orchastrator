@@ -81,6 +81,62 @@ test('direct resume sends only stdin after preparation, returns promptly and rec
  assert.equal((await restarted.send(binding,h.input,'tampered',h.requestId,{receipt:prepared,observeOnly:true})).ok,false);
  assert.equal((await restarted.send(binding,h.input,'original request body',h.requestId,{receipt:{...prepared,leaseToken:'forged'},observeOnly:true})).ok,false);
 });
+test('direct resume brokers host permission decisions and echoes only the original tool input on approval',async()=>{
+ const config=await root(),approvals=[],h=harness(config,{requestPermission:async request=>{approvals.push(request);return true;}}),binding=await h.adapter.verify(h.input);
+ await h.adapter.send(binding,h.input,'original request body',h.requestId);
+ const controlId=randomUUID(),originalInput={command:'git status --short'};
+ h.children[0].stdout.write(JSON.stringify({type:'control_request',request_id:controlId,request:{subtype:'can_use_tool',tool_name:'Bash',input:originalInput}})+'\n');
+ await until(()=>approvals.length===1);
+ assert.deepEqual(approvals[0],{
+  sessionId:h.id,operationId:approvals[0].operationId,requestId:h.requestId,controlId,
+  toolName:'Bash',input:originalInput,signal:approvals[0].signal
+ });
+ const lines=await until(()=>h.children[0].input.trim().split('\n').length===2&&h.children[0].input.trim().split('\n'));
+ assert.deepEqual(h.calls[0].args.slice(-4),['--permission-prompts','host','--permission-prompt-tool','stdio']);
+ assert.deepEqual(JSON.parse(lines[1]),{type:'control_response',response:{subtype:'success',request_id:controlId,response:{behavior:'allow',updatedInput:originalInput}}});
+ h.children[0].finish();
+});
+test('direct resume fails closed for denied permissions and aborts a pending broker on close',async()=>{
+ const config=await root();let resolvePermission,aborted=false;
+ const h=harness(config,{requestPermission:({signal})=>new Promise(resolve=>{resolvePermission=resolve;signal.addEventListener('abort',()=>{aborted=true;});})}),binding=await h.adapter.verify(h.input);
+ await h.adapter.send(binding,h.input,'original request body',h.requestId);
+ const controlId=randomUUID();
+ h.children[0].stdout.write(JSON.stringify({type:'control_request',request_id:controlId,request:{subtype:'can_use_tool',tool_name:'Bash',input:{command:'whoami'}}})+'\n');
+ await until(()=>typeof resolvePermission==='function');
+ h.children[0].emit('close',1);
+ await until(()=>aborted);
+ resolvePermission(true);await tick();
+ assert.equal(h.children[0].input.trim().split('\n').length,1,'a closed child receives no late approval response');
+ const denied=harness(await root(),{requestPermission:async()=>false}),deniedBinding=await denied.adapter.verify(denied.input);
+ await denied.adapter.send(deniedBinding,denied.input,'original request body',denied.requestId);
+ denied.children[0].stdout.write(JSON.stringify({type:'control_request',request_id:controlId,request:{subtype:'can_use_tool',tool_name:'Bash',input:{command:'whoami'}}})+'\n');
+ const response=await until(()=>denied.children[0].input.trim().split('\n').length===2&&JSON.parse(denied.children[0].input.trim().split('\n')[1]));
+ assert.deepEqual(response,{type:'control_response',response:{subtype:'success',request_id:controlId,response:{behavior:'deny',message:'Permission denied by host.'}}});
+ denied.children[0].finish();
+});
+test('direct resume denies when no host permission callback exists',async()=>{
+ const h=harness(await root()),binding=await h.adapter.verify(h.input);
+ await h.adapter.send(binding,h.input,'original request body',h.requestId);
+ const controlId=randomUUID();
+ h.children[0].stdout.write(JSON.stringify({type:'control_request',request_id:controlId,request:{subtype:'can_use_tool',tool_name:'Bash',input:{command:'git status'}}})+'\n');
+ const response=await until(()=>h.children[0].input.trim().split('\n').length===2&&JSON.parse(h.children[0].input.trim().split('\n')[1]));
+ assert.deepEqual(response,{type:'control_response',response:{subtype:'success',request_id:controlId,response:{behavior:'deny',message:'Permission denied by host.'}}});
+ h.children[0].finish();
+});
+test('direct resume cancels only the named pending permission and ignores its duplicate control id',async()=>{
+ let resolvePermission,aborted=false;
+ const h=harness(await root(),{requestPermission:({signal})=>new Promise(resolve=>{resolvePermission=resolve;signal.addEventListener('abort',()=>{aborted=true;});})}),binding=await h.adapter.verify(h.input);
+ await h.adapter.send(binding,h.input,'original request body',h.requestId);
+ const controlId=randomUUID(),request={type:'control_request',request_id:controlId,request:{subtype:'can_use_tool',tool_name:'Bash',input:{command:'git status'}}};
+ h.children[0].stdout.write(JSON.stringify(request)+'\n');
+ await until(()=>typeof resolvePermission==='function');
+ h.children[0].stdout.write(JSON.stringify({type:'control_cancel_request',request_id:controlId})+'\n');
+ await until(()=>aborted);
+ resolvePermission(true);await tick();
+ h.children[0].stdout.write(JSON.stringify(request)+'\n');await tick();
+ assert.equal(h.children[0].input.trim().split('\n').length,1,'cancelled controls are neither approved late nor brokered twice');
+ h.children[0].finish();
+});
 test('a second adapter cannot spawn for a live or unknown same-session operation',async()=>{
  const config=await root(),h=harness(config),binding=await h.adapter.verify(h.input);
  const first=await h.adapter.send(binding,h.input,'one',h.requestId);

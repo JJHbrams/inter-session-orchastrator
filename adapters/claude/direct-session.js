@@ -130,6 +130,7 @@ export function createClaudeSessionAdapter({
   catalog = null,
   ownershipGuard = null,
   dreyPeerTransport = null,
+  requestPermission = null,
   environment = process.env,
   startupTimeoutMs = 20000,
   pollIntervalMs = 100,
@@ -320,6 +321,25 @@ export function createClaudeSessionAdapter({
     let child, childIdentity, closed = false, closeCode = null, inputSent = false;
     let buffer = '', protocolError = null, finalResult = null, lastAssistant = '';
     let failedBeforeInput = null;
+    const pendingPermissions = new Map();
+    let inputClosed = false;
+    const closeInput = () => {
+      if (inputClosed) return;
+      inputClosed = true;
+      try { child?.stdin?.end(); } catch {}
+    };
+    const settledPermissionIds = new Set();
+    const abortPermissions = controlId => {
+      if (typeof controlId === 'string') {
+        const pending = pendingPermissions.get(controlId);
+        if (pending) pending.controller.abort();
+        pendingPermissions.delete(controlId);
+        settledPermissionIds.add(controlId);
+        return;
+      }
+      for (const pending of pendingPermissions.values()) pending.controller.abort();
+      pendingPermissions.clear();
+    };
     let finishResolve;
     const finished = new Promise(done => { finishResolve = done; });
     let finalizing = false;
@@ -346,7 +366,36 @@ export function createClaudeSessionAdapter({
       } catch {
         // Journal write failures cannot become permission to resend.
         try { await leases.update(held,{phase:'unknown'}); } catch {}
-      } finally { jobs.delete(operationId); finishResolve(); }
+      } finally { abortPermissions(); closeInput(); jobs.delete(operationId); finishResolve(); }
+    };
+    const permissionResponse = (requestId, allowed, input, message='Permission denied by host.') => ({
+      type:'control_response',
+      response:{subtype:'success',request_id:requestId,response:allowed
+        ? {behavior:'allow',updatedInput:input}
+        : {behavior:'deny',message}}
+    });
+    const handlePermission = event => {
+      const controlId = event?.request_id;
+      const request = event?.request;
+      if (typeof controlId !== 'string' || !request || pendingPermissions.has(controlId) || settledPermissionIds.has(controlId) || closed || finalResult) return;
+      const controller = new AbortController();
+      const pending = {controller};
+      pendingPermissions.set(controlId,pending);
+      const respond = (allowed, message) => {
+        if (pendingPermissions.get(controlId) !== pending || closed || finalResult || inputClosed) return;
+        pendingPermissions.delete(controlId);
+        settledPermissionIds.add(controlId);
+        try { child.stdin.write(JSON.stringify(permissionResponse(controlId,allowed,request.input,message))+'\n'); }
+        catch { protocolError ||= 'Claude 권한 승인 응답을 전달하지 못했어.'; }
+      };
+      if (request?.subtype !== 'can_use_tool' || typeof request.tool_name !== 'string') {
+        respond(false,'Unsupported permission request.');
+        return;
+      }
+      Promise.resolve().then(()=>requestPermission?.({
+        sessionId:nativeId(binding),operationId,requestId,controlId,
+        toolName:request.tool_name,input:request.input,signal:controller.signal
+      })).then(value=>respond(value === true),()=>respond(false,'Permission request failed or was unavailable.'));
     };
     const consume = line => {
       if (!line.trim()) return;
@@ -359,7 +408,12 @@ export function createClaudeSessionAdapter({
         lastAssistant = (event.message?.content || []).filter(block => block.type === 'text').map(block => block.text).join('\n');
         if (inputSent) persist({status:'running'}).catch(() => { protocolError ||= 'Claude 실행 상태 저장 실패'; });
       }
-      if (event.type === 'result') finalResult = event;
+      if (event.type === 'control_request') {
+        if (event.request?.subtype === 'can_use_tool') handlePermission(event);
+        else if (event.request?.subtype === 'control_cancel_request') abortPermissions(event.request_id);
+      }
+      if (event.type === 'control_cancel_request') abortPermissions(event.request_id);
+      if (event.type === 'result') { finalResult = event; abortPermissions(); closeInput(); }
     };
     try {
       await mkdir(journalRoot,{recursive:true});
@@ -372,7 +426,8 @@ export function createClaudeSessionAdapter({
       delete env.CLAUDECODE;
       child = spawnProcess(command,[
         '--resume',nativeId(binding),'--print','--input-format','stream-json',
-        '--output-format','stream-json','--verbose','--permission-prompts','none'
+        '--output-format','stream-json','--verbose','--permission-prompts','host',
+        '--permission-prompt-tool','stdio'
       ],{cwd:binding.cwd,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
       jobs.set(operationId,{child,finished});
       child.stdout.setEncoding('utf8');
@@ -390,7 +445,7 @@ export function createClaudeSessionAdapter({
         protocolError ||= 'Claude 프로세스를 시작하지 못했어.';
       });
       child.once('close',code => {
-        closed=true; closeCode=code; consume(buffer); buffer='';
+        closed=true; closeCode=code; abortPermissions(); closeInput(); consume(buffer); buffer='';
         // Before-input close is finalized after the startup loop has recorded its outcome.
         if (inputSent) finalize();
       });
@@ -411,7 +466,7 @@ export function createClaudeSessionAdapter({
       }
       if (!childIdentity || closed || failedBeforeInput) {
         failedBeforeInput ||= 'Claude 시작 신원 확인이 끝나지 않아 작업을 보내지 않았어.';
-        child.stdin.end(); // EOF only; never kill an external or pre-existing process.
+        closeInput(); // EOF only; never kill an external or pre-existing process.
         if (closed) await finalize();
         else {
           child.once('close',() => finalize());
@@ -423,7 +478,7 @@ export function createClaudeSessionAdapter({
       await persist({child:childIdentity});
       const again = await guard.check({...binding,nativeId:nativeId(binding)},childIdentity);
       if (!again.ok) {
-        failedBeforeInput=again.reason; child.stdin.end();
+        failedBeforeInput=again.reason; closeInput();
         if (closed) await finalize(); else child.once('close',() => finalize());
         await persist({status:'not_recorded',reason:failedBeforeInput});
         return {...again,notRecorded:true,receipt:prepared};
@@ -431,7 +486,7 @@ export function createClaudeSessionAdapter({
       // Persist potential submission before writing: crash after this point is NEVER retried.
       await persist({status:'accepted'});
       inputSent=true;
-      child.stdin.end(JSON.stringify({
+      child.stdin.write(JSON.stringify({
         type:'user',session_id:nativeId(binding),uuid:requestId,parent_tool_use_id:null,
         message:{role:'user',content:[{type:'text',text:prompt}]}
       })+'\n');
@@ -445,7 +500,7 @@ export function createClaudeSessionAdapter({
       }
       if (!inputSent) {
         failedBeforeInput=error.code || 'Claude 입력 전 준비 실패';
-        child.stdin.end();
+        closeInput();
         if (closed) await finalize(); else child.once('close',() => finalize());
         return {ok:false,notRecorded:true,reason:failedBeforeInput,receipt:prepared};
       }

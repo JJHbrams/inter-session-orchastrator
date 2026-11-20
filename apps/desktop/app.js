@@ -1,3 +1,4 @@
+import {createPermissionPanel} from '/participant-permissions.js';
 import {sessionMembers,memberKey,sessionPresentation,renderSessionDetail,capabilitiesFor} from '/session-inspector.js';
 import {participantSettingsDialog} from '/participant-settings-ui.js';
 import {matchingRuntimeSessions,verifiedRuntimeBinding,isNativeChatSession,nativeChatInvitation} from '/session-choice.js';
@@ -21,9 +22,12 @@ import {createOfficeController} from '/office-controller.js';
 import {UNASSIGNED_CHANNEL_KEY,bindChannelDisclosure,createChannelNav,expandParentForNewRoom,parseReferenceHash,syncRoomChannelOptions} from '/channel-nav.js';
 import {showReferenceDialog} from '/reference-links.js';
 let current, rooms=[], channels=[], pendingSend, selectedRoomId,showArchived=false;const draftBodies=new Map(); const $=s=>document.querySelector(s);
-const connection=document.createElement('div');connection.id='connection';connection.setAttribute('role','status');connection.hidden=true;$('#error').before(connection);
+const connection=document.createElement('div');connection.id='connection';connection.setAttribute('role','status');connection.hidden=true;$('.conversation-notices').before(connection);
 const api=createApiClient({onConnection:state=>{connection.hidden=state==='online';connection.textContent=state==='offline'?'연결 끊김 · 입력은 보존돼. 로컬 서버가 돌아오면 자동으로 다시 연결할게.':state==='reconnecting'?'로컬 서버에 다시 연결하는 중…':'';}});
 const req=api.request;
+const permissionPanel=createPermissionPanel({
+ area:$('#pendingPermissions'),request:req,selectedRoom:()=>selectedRoomId,refresh:id=>openRoom(id,false)
+});
 api.authenticate().then(({version})=>{const label=$('#appVersion');label.textContent=version?`v${version}`:'버전 확인 불가';label.title=version?`현재 실행 중인 버전: ${version}`:'실행 버전 정보를 읽을 수 없어요.';}).catch(()=>{$('#appVersion').textContent='버전 확인 불가';});
 const renderMarkdown=createRenderer({parse:source=>marked.parse(source,{gfm:true,breaks:true}),sanitize:DOMPurify.sanitize.bind(DOMPurify)});
 const attachmentViewer=createAttachmentViewer({document,authenticate:()=>api.authenticate(),renderMarkdown,getContext:id=>current?.id===id?{mentions:current.members.map(m=>m.alias),references:createReferenceMap(current.members,current.messages)}:{}});
@@ -48,7 +52,7 @@ async function ensureVisibleSelection(){
  const visible=visibleRooms();if(current&&visible.some(room=>room.id===current.id))return openRoom(current.id,false);
  if(current)draftBodies.set(current.id,$('#body').value);
  if(visible.length)return openRoom(visible[0].id);
- current=null;officeController.setRoom(null);selectedRoomId=null;timelineSignature=undefined;decisionSignature=undefined;attachmentComposer.setRoom(null);$('#body').value='';$('#title').textContent='토론장을 선택하세요';
+ current=null;permissionPanel.render(null);officeController.setRoom(null);selectedRoomId=null;timelineSignature=undefined;decisionSignature=undefined;attachmentComposer.setRoom(null);$('#body').value='';$('#title').textContent='토론장을 선택하세요';
  $('#timeline').replaceChildren(text('div',showArchived?'토론장을 만들어 대화를 시작해보세요.':'표시할 토론장이 없어요. 새로 만들거나 보관 항목을 확인해보세요.','empty'));
  $('#chairProfile').replaceChildren();$('#participants').replaceChildren();$('#decisions').replaceChildren();$('#summaryStatus').textContent='';selectedSessionKey=null;memberDetailSignature='';participantRenderSignature='';$('#memberDetail').textContent='참여 세션을 선택해줘.';$('#workspaceDetail').textContent='토론장을 선택해줘.';
  renderNav();renderMentionMenu();renderPreview();updateRoomControls();renderChairControl();$('#pause').disabled=true;$('#archive').disabled=true;
@@ -279,7 +283,7 @@ async function openRoom(id,scroll=true,preserveReferenceHash=false){
   const previousId=current?.id,view=await req('/api/rooms/'+id);
   if(id!==selectedRoomId)return;
   if(previousId&&previousId!==id)draftBodies.set(previousId,$('#body').value);
-  current=view;officeController.setRoom(current.id);attachmentComposer.setRoom(current.id);
+  current=view;officeController.setRoom(current.id);attachmentComposer.setRoom(current.id);permissionPanel.render(current);
   if(previousId!==current.id){$('#body').value=draftBodies.get(current.id)||'';selectedSessionKey=null;memberDetailSignature='';}
   $('#title').textContent=current.name+(current.archived_at?' · 보관됨':current.paused_at?' · 중지됨':'');$('.eyebrow').textContent=(channels.find(c=>c.id===current.channel_id)?.name||'채널 없음')+' / 토론장';$('#pause').textContent=current.paused_at?'재개':'중지';$('#pause').disabled=!active();$('#archive').textContent=current.archived_at?'보관 해제':'토론장 보관';$('#archive').disabled=false;renderNav();renderParticipants();renderMemberDetail();renderTimeline();renderDecisions();renderMentionMenu();updateRoomControls();renderChairControl();renderToolbar();loadWorkspace(current.id);await agendaUI?.setRoom(current.id);if(scroll||follow)$('#timeline').scrollTop=$('#timeline').scrollHeight;
  }catch(e){if(e.code!=='NETWORK_UNCERTAIN')error(e.message)}
