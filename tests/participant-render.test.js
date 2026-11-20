@@ -9,7 +9,9 @@ import {JSDOM} from 'jsdom';
 test('unchanged polling preserves working card DOM and new state removes the working effect',()=>{
  const document=new JSDOM('<div id="participants"></div><div id="chairProfile"></div>').window.document,source=readFileSync('apps/desktop/app.js','utf8'),start=source.indexOf("let participantRenderSignature="),end=source.indexOf('let decisionSignature;',start);
  const text=(tag,value='',className='')=>{const el=document.createElement(tag);el.textContent=value;el.className=className;return el;},current={id:'room',members:[{id:'member',session_id:'session',alias:'지수',provider:'codex',mode:'read_only',cwd:'C:\\workspace\\Render Project'}],chair:null,chair_runs:[],deliveries:[{id:'delivery',membership_id:'member',kind:'followup',state:'running'}]};
- const context=vm.createContext({document,current,sessionMembers,memberKey,sessionPresentation,sessionLocation,$:selector=>document.querySelector(selector),text,memberName:m=>m.alias,providerName:m=>m.provider,applySessionColor:()=>{},avatar:()=>text('span','지'),modelCaption:()=>'',deliveryPresentation:d=>({state:d.state,label:d.state}),memberButton:(label,click)=>{const b=text('button',label);b.onclick=click;return b;},actionIcon:()=>text('span'),active:()=>true,chairSettingsDialog:()=>{}});
+ let observed;
+ const officeController={agentFor:(roomId,member)=>roomId===current.id && member.id===current.members[0].id?observed:undefined};
+ const context=vm.createContext({document,current,officeController,sessionMembers,memberKey,sessionPresentation,sessionLocation,$:selector=>document.querySelector(selector),text,memberName:m=>m.alias,providerName:m=>m.provider,applySessionColor:()=>{},avatar:()=>text('span','지'),modelCaption:()=>'',deliveryPresentation:d=>({state:d.state,label:d.state}),memberButton:(label,click)=>{const b=text('button',label);b.onclick=click;return b;},actionIcon:()=>text('span'),active:()=>true,chairSettingsDialog:()=>{}});
  vm.runInContext(source.slice(start,end),context);vm.runInContext('renderParticipants()',context);
  assert.equal(document.querySelector('#chairProfile .chair-onboarding')?.dataset.state,'missing');assert.match(document.querySelector('#chairProfile .chair-onboarding').textContent,/좌장 미설정/);
  assert.equal(document.querySelector('.participant-settings-trigger'),null);assert.equal(document.querySelector('.chair-model-settings'),null);
@@ -19,4 +21,15 @@ test('unchanged polling preserves working card DOM and new state removes the wor
  current.deliveries[0].state='queued';vm.runInContext('renderParticipants()',context);assert.notEqual(document.querySelector('.participant'),first);assert.equal(document.querySelector('.participant.generating'),null,'queued does not imply a running provider');assert.equal(document.querySelector('.participant').dataset.activity,'queued');assert.equal(document.querySelector('.participant').classList.contains('activity-active'),true);
  current.deliveries[0].state='running';current.deliveries[0].message_id='purpose';current.messages=[{id:'purpose',body:JSON.stringify({type:'agenda_relevance'})}];vm.runInContext('renderParticipants()',context);assert.equal(document.querySelector('.participant').dataset.activity,'analysis');
  current.messages[0].body=JSON.stringify({type:'agenda_review'});vm.runInContext('renderParticipants()',context);assert.equal(document.querySelector('.participant').dataset.activity,'review','late request metadata must update the effect without a delivery state change');
+ observed={state:'running',activity:'terminal',updatedAt:'2026-11-20T10:00:00Z'};
+ vm.runInContext('renderParticipants()',context);
+ const working=document.querySelector('.participant');
+ assert.equal(working.querySelector('.session-status').textContent,'터미널 보는 중');
+ observed={...observed,updatedAt:'2026-11-20T10:00:01Z'};
+ vm.runInContext('renderParticipants()',context);
+ assert.equal(document.querySelector('.participant'),working);
+ observed={state:'completed',activity:'none'};
+ vm.runInContext('renderParticipants()',context);
+ assert.equal(document.querySelector('.session-status').textContent,'응답 완료');
+ assert.equal(document.querySelector('.participant.generating'),null);
 });
