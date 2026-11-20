@@ -18,7 +18,7 @@ const activeChildStates = new Set(['running', 'waiting']);
 
 function discussionRevision(room) {
  const message = [...(room.messages || [])].reverse().find(item =>
-  ['post', 'followup'].includes(item.kind) && !item.coordinator && item.body
+  item.kind === 'post' && ['user', 'registered_session'].includes(item.provenance) && item.body
  );
  return message?.id || null;
 }

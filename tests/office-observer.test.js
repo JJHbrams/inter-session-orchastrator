@@ -31,8 +31,9 @@ test('member chair role is copied to transcript and fallback parents but never i
 test('office snapshots expose only the latest user or speaker discussion marker', async () => {
  const observer = new OfficeObserver({officeRoots:{},clock:()=>now});
  const snapshot = await observer.observe({id:'r',members:[],messages:[
-  {id:'system-followup',kind:'followup',coordinator:1,body:'internal dispatch'},
-  {id:'user-post',kind:'post',body:'new topic'},
+  {id:'system-post',kind:'post',provenance:'coordinator',body:'internal dispatch'},
+  {id:'user-post',kind:'post',provenance:'user',body:'new topic'},
+  {id:'targeted-job',kind:'followup',provenance:'user',body:'edit the document'},
   {id:'attachment-only',kind:'attachment',body:'file'}
  ]});
  assert.equal(snapshot.discussionRevision,'user-post');
