@@ -50,6 +50,32 @@ test('observe treats independent later user input and truncation as conflicts',a
  assert.equal((await transport.observe(plan,prompt,operationId)).stage,'conflict');
  const other=join(await root(),'other.jsonl');await writeFile(other,'x');const bad={...plan,transcript:{...plan.transcript,path:other,offset:2}};assert.equal((await transport.observe(bad,prompt,operationId)).stage,'conflict');
 });
+test('observe permits only the exact linked native image turn companion before its reply',async()=>{
+ const image='[Image: original 1280x2200, displayed at 1164x2000. Multiply coordinates by 1.10 to map to original image.]';
+ const run=async companion=>{
+  const {path,id,plan,transport}=await planFor(),operationId=randomUUID(),prompt='inspect image',input='peer-input',imageTool='image-tool',hookOne='hook-one',hookTwo='hook-two',meta='image-meta',thinking='thinking',reply='reply';
+  await appendFile(path,row(id,{type:'user',uuid:input,promptId:'prompt-1',origin:{kind:'peer',name:'Session Rooms',fromMode:'prompting',body:transport.framePrompt(prompt,operationId)}}));
+  await appendFile(path,row(id,{type:'user',uuid:imageTool,parentUuid:input,message:{content:[{type:'tool_result',content:[{type:'image'}]}]}}));
+  await appendFile(path,row(id,{type:'attachment',uuid:hookOne,parentUuid:imageTool,attachment:{type:'hook_success'}}));
+  await appendFile(path,row(id,{type:'attachment',uuid:hookTwo,parentUuid:hookOne,attachment:{type:'hook_success'}}));
+  await appendFile(path,row(id,{type:'user',uuid:meta,parentUuid:hookTwo,message:{role:'user',content:image},...companion}));
+  await appendFile(path,row(id,{type:'assistant',uuid:thinking,parentUuid:meta,message:{stop_reason:'end_turn',content:[{type:'thinking',text:'considering'}]}}));
+  await appendFile(path,row(id,{type:'assistant',uuid:reply,parentUuid:thinking,message:{stop_reason:'end_turn',content:[{type:'text',text:'confirmed'}]}}));
+  return transport.observe(plan,prompt,operationId);
+ };
+ assert.equal((await run({isMeta:true,turnCompanion:true,promptId:'prompt-1'})).stage,'reply');
+ for(const companion of [
+  {isMeta:true,turnCompanion:false,promptId:'prompt-1'},
+  {isMeta:true,turnCompanion:true,promptId:'other'},
+  {isMeta:true,turnCompanion:true},
+  {isMeta:true,turnCompanion:true,promptId:'prompt-1',origin:{kind:'peer'}},
+  {isMeta:true,turnCompanion:true,promptId:'prompt-1',parentUuid:'unlinked'},
+  {turnCompanion:true,promptId:'prompt-1'},
+  {isMeta:true,turnCompanion:true,promptId:'prompt-1',uuid:null},
+  {isMeta:true,turnCompanion:true,promptId:'prompt-1',message:{role:'user',content:'ordinary substantive input'}},
+  {isMeta:true,turnCompanion:true,promptId:'prompt-1',message:{role:'user',content:[{type:'text',text:image}]}}
+ ]) assert.equal((await run(companion)).stage,'conflict');
+});
 test('prepare rejects incomplete live worker identity',async()=>{
  const path=join(await root(),'s.jsonl');await writeFile(path,'');const id=randomUUID();const transport=createDreyPeerTransport({configDirectory,platform:'win32',worker:async()=>({ok:true,sessionId:id,cwd,pid:1,pipe:'\\\\.\\pipe\\x',transcriptPath:path})});
  assert.equal((await transport.prepare({provider:'claude',nativeId:id,cwd})).ok,false);

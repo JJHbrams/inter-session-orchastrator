@@ -58,6 +58,14 @@ function toolContinuation(row){
  const blocks=row.message?.content;
  return Array.isArray(blocks)&&blocks.length>0&&blocks.every(block=>block?.type==='tool_result');
 }
+function nonemptyString(value){ return typeof value==='string'&&value.trim()!==''; }
+function imageTurnCompanion(row,inputPromptId,chain){
+ const parent=parentId(row),body=row?.message?.content;
+ return row?.type==='user'&&row.isMeta===true&&row.turnCompanion===true&&
+  !Object.hasOwn(row,'origin')&&nonemptyString(inputPromptId)&&row.promptId===inputPromptId&&
+  nonemptyString(rowId(row))&&chain.has(parent)&&row.message?.role==='user'&&typeof body==='string'&&
+  /^\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+(?:\.\d+)? to map to original image\.\]$/.test(body);
+}
 
 async function defaultWorker(request,{scriptPath,spawnProcess=spawn,timeoutMs=5000}={}){
  return await new Promise(resolve=>{
@@ -130,7 +138,7 @@ export function createDreyPeerTransport({
    const wanted=frame(prompt,operationId);
    const expectedSender=plan.senderName===senderName?senderName:previousSenderName;
    const chain=new Set();
-   let input=null,reply=null;
+   let input=null,inputPromptId=null,reply=null;
    for await(const line of completeLines(file,plan.transcript.offset,info.size,maxLineBytes)){
     if(line===null){
      if(input&&!reply)return {stage:'conflict',reason:'요청 이후 기록이 한 줄 크기 한도를 초과했어.'};
@@ -145,11 +153,13 @@ export function createDreyPeerTransport({
      if(input)return {stage:'conflict',reason:'같은 작업 표식의 peer 입력이 둘 이상이야.'};
      if(!id)return {stage:'conflict',reason:'peer 입력 식별자가 없어.'};
      input=id;
+     inputPromptId=nonemptyString(row.promptId)?row.promptId:null;
      chain.add(id);
      continue;
     }
     if(!input||reply)continue;
-    if(row.type==='user'&&(!toolContinuation(row)||!chain.has(parentId(row)))){
+    if(row.type==='user'&&(!toolContinuation(row)||!chain.has(parentId(row)))&&
+        !imageTurnCompanion(row,inputPromptId,chain)){
      return {stage:'conflict',reason:'원래 요청 뒤에 독립적인 사용자 입력이 기록됐어.'};
     }
     if(!id||!chain.has(parentId(row)))continue;
