@@ -1,6 +1,7 @@
-import {statSync,realpathSync,lstatSync,mkdirSync,existsSync,readFileSync,writeFileSync,renameSync,readdirSync} from 'node:fs';
-import {isAbsolute,join,resolve} from 'node:path';
+import {statSync,realpathSync,lstatSync,mkdirSync,existsSync,readFileSync,writeFileSync,renameSync,readdirSync,openSync,readSync,closeSync} from 'node:fs';
+import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {imageMimeFor} from '../../packages/contracts/attachments.js';
 
 export function validateWorkspace(cwd){
   if(typeof cwd!=='string'||!cwd.trim()||!isAbsolute(cwd)||cwd.includes('\0'))throw Error('작업공간은 실제 폴더의 절대 경로로 지정해줘.');
@@ -9,8 +10,19 @@ export function validateWorkspace(cwd){
 function safeDirectory(path){if(existsSync(path)){if(lstatSync(path).isSymbolicLink()||!statSync(path).isDirectory())throw Error('자료 경로가 폴더가 아니거나 외부 링크야.');}else mkdirSync(path);}
 function artifactDirectory(room){if(!room.cwd)throw Error('토론장 작업공간을 먼저 지정해줘.');const cwd=validateWorkspace(room.cwd),base=join(cwd,'.session-rooms');safeDirectory(base);const dir=join(base,room.id);safeDirectory(dir);return dir;}
 function safeFile(dir,name){const path=join(dir,name);if(existsSync(path)&&(!lstatSync(path).isFile()||lstatSync(path).isSymbolicLink()))throw Error('자료 파일이 일반 파일이 아니야.');return path;}
+function artifactName(name){if(typeof name!=='string'||!name||name==='.'||name==='..'||name.startsWith('.')||name.includes('\0')||/[\\/:]/.test(name)||resolve(name)!==resolve('.',name))throw Error('자료 파일 이름이 올바르지 않아.');return name;}
+export function fileImageMime(path){
+  const fd=openSync(path,'r');
+  try{
+    const bytes=Buffer.alloc(12);
+    const count=readSync(fd,bytes,0,bytes.length,0);
+    return imageMimeFor(bytes.subarray(0,count));
+  }finally{closeSync(fd);}
+}
+function artifactFile(room,name){const dir=artifactDirectory(room),filename=artifactName(name),candidate=join(dir,filename),entry=lstatSync(candidate);if(!entry.isFile()||entry.isSymbolicLink())throw Error('자료 파일이 일반 파일이 아니야.');const canonicalDirectory=realpathSync(dir),path=realpathSync(candidate),details=statSync(path);if(dirname(path)!==canonicalDirectory||!details.isFile())throw Error('자료 파일이 작업공간 밖에 있어.');return {name:filename,path,size:details.size,kind:filename==='consensus.md'?'consensus':filename==='transcript.md'?'conversation':'material',mime:fileImageMime(path)||'application/octet-stream'};}
 function writeOwned(dir,name,data){const path=safeFile(dir,name),bytes=Buffer.isBuffer(data)?data:Buffer.from(data);if(existsSync(path)&&readFileSync(path).equals(bytes))return;const temporary=safeFile(dir,'.write-'+randomUUID());try{writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});renameSync(temporary,path);}catch(e){throw Error('작업공간 자료 저장 실패: '+e.message);}}
-export function workspaceInfo(store,roomId){const room=store.room(roomId);if(!room.cwd)return {cwd:null,artifactDir:null,files:[]};const dir=artifactDirectory(room);return {cwd:room.cwd,artifactDir:dir,files:readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()&&!x.name.startsWith('.')).slice(0,200).map(x=>{const s=lstatSync(join(dir,x.name));return {name:x.name,size:s.size,kind:x.name==='consensus.md'?'consensus':x.name==='transcript.md'?'conversation':'material'};})};}
+export function workspaceInfo(store,roomId){const room=store.room(roomId);if(!room.cwd)return {cwd:null,artifactDir:null,files:[]};const dir=artifactDirectory(room),files=[];for(const entry of readdirSync(dir,{withFileTypes:true})){if(files.length>=200||!entry.isFile()||entry.name.startsWith('.'))continue;try{const file=artifactFile(room,entry.name);files.push({name:file.name,size:file.size,kind:file.kind,mime:file.mime});}catch{/* An unsafe concurrent entry is not a workspace artifact. */}}return {cwd:room.cwd,artifactDir:dir,files};}
+export function workspaceFile(store,roomId,name){return artifactFile(store.room(roomId),name);}
 export function exportWorkspace(store,roomId){
   const room=store.room(roomId),dir=artifactDirectory(room),marker=safeFile(dir,'.room-owner.json');
   if(existsSync(marker)){if(JSON.parse(readFileSync(marker,'utf8')).roomId!==room.id)throw Error('다른 토론장의 자료 폴더야.');}

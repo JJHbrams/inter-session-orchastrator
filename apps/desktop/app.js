@@ -12,6 +12,7 @@ import {initLayout,mentionMenuGeometry,setSummaryExpanded} from '/layout.js';
 import {marked} from '/vendor/marked.js';
 import DOMPurify from '/vendor/purify.js';
 import {createRenderer,createMentionInput,createReferenceMap} from '/rich-text.js';
+import {bindRoomOutputLinks,createRoomOutputOpener} from '/room-outputs.js';
 import {createAttachmentComposer,createAttachmentViewer,renderSharedAttachments} from '/attachments.js';
 import {deliveryPresentation} from '/delivery-status.js';
 import {chairSettingsFields,dialoguePresets,dialogueLimitSummary} from '/chair-settings.js';
@@ -31,6 +32,11 @@ const permissionPanel=createPermissionPanel({
 api.authenticate().then(({version})=>{const label=$('#appVersion');label.textContent=version?`v${version}`:'버전 확인 불가';label.title=version?`현재 실행 중인 버전: ${version}`:'실행 버전 정보를 읽을 수 없어요.';}).catch(()=>{$('#appVersion').textContent='버전 확인 불가';});
 const renderMarkdown=createRenderer({parse:source=>marked.parse(source,{gfm:true,breaks:true}),sanitize:DOMPurify.sanitize.bind(DOMPurify)});
 const attachmentViewer=createAttachmentViewer({document,authenticate:()=>api.authenticate(),renderMarkdown,getContext:id=>current?.id===id?{mentions:current.members.map(m=>m.alias),references:createReferenceMap(current.members,current.messages)}:{}});
+const openRoomOutput=createRoomOutputOpener({request:req,viewer:attachmentViewer,desktop:globalThis.sessionRoomsDesktop});
+function renderRoomText(source,context,sourceKind,sourceId){
+ const fragment=renderMarkdown(source,context);
+ return bindRoomOutputLinks(fragment,{roomId:context.roomId,sourceKind,sourceId,open:openRoomOutput,onError:error});
+}
 let agendaUI;
 const appUpdatesUI=createAppUpdatesUI({document,request:req,bridge:globalThis.sessionRoomsDesktop,hasPendingInput:()=>Boolean($('#body')?.value.trim())||[...draftBodies.values()].some(body=>body.trim())||attachmentComposer?.hasDrafts?.()===true||Boolean(pendingSend)});
 const agentOffice=createAgentOffice({document,host:$('#agentOffice'),onSelect:selection=>{if(!current)return;const members=sessionMembers(current),member=members.find(m=>(selection.sessionId&&m.session_id===selection.sessionId)||(selection.membershipId&&m.id===selection.membershipId)||(selection.parentId&&m.session_id===selection.parentId))||members.find(m=>m.role==='chair'&&(selection.id?.startsWith('chair:')||selection.parentId?.startsWith('chair:')));if(member){showMemberDetail(memberKey(member));$('.inspector').classList.add('open');$('.details-toggle')?.setAttribute('aria-expanded','true');}}});
@@ -188,7 +194,7 @@ function renderTimeline() {
     if(author)head.append(text('span',providerName(author),'provider-badge'));
     if(speaker==='chair')head.append(text('span','좌장','speaker-role'));
     const body=text('div','','rich-body');
-    body.append(renderMarkdown(presentation?.body||m.body,{roomId:current.id,mentions:[ALL_MENTION,...current.members.map(member=>member.alias)],references}));
+    body.append(renderRoomText(presentation?.body||m.body,{roomId:current.id,mentions:[ALL_MENTION,...current.members.map(member=>member.alias)],references},'messages',m.id));
     if(presentation?.title)head.append(text('span',presentation.title,'speaker-role'));card.append(head,body);if(presentation?.details){const details=document.createElement('details');details.append(text('summary','공유된 논거 보기'),text('div',presentation.details,'agenda-peer-arguments'));card.append(details);}
     renderAttachments(m.attachments,card);
     const meta=text('div',`${m.kind} · ${new Date(m.created_at).toLocaleString('ko-KR')}`,'message-meta');
@@ -260,7 +266,7 @@ function renderDecisions(){
   const decisions=[...current.decisions].sort((a,b)=>b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id));
   const render=d=>{
     const item=text('article','','decision');item.id='decision-'+d.id;
-    const body=text('div','','decision-body rich-body');body.tabIndex=0;body.setAttribute('aria-label','토론 정리 내용');body.append(renderMarkdown(d.body,{roomId:current.id,mentions:[ALL_MENTION,...current.members.map(member=>member.alias)],references:createReferenceMap(current.members,current.messages)}));item.append(body);
+    const body=text('div','','decision-body rich-body');body.tabIndex=0;body.setAttribute('aria-label','토론 정리 내용');body.append(renderRoomText(d.body,{roomId:current.id,mentions:[ALL_MENTION,...current.members.map(member=>member.alias)],references:createReferenceMap(current.members,current.messages)},'decisions',d.id));item.append(body);
     renderAttachments(d.attachments,item);
     const footer=text('div','','decision-footer'),owner=current.members.find(m=>m.session_id===d.owner);
     footer.append(text('small',(d.status==='confirmed'?'사용자 확정':'미확정 제안')+(owner?' · '+memberName(owner):'')));
@@ -300,7 +306,15 @@ async function loadWorkspace(roomId=current?.id){
   if(workspace.artifactDir)detail.append(text('p','자료 폴더: '+workspace.artifactDir,'detail'));
   if(workspace.error)detail.append(text('p',workspace.error,'form-error'));
   const files=workspace.files||[];
-  if(files.length){const list=document.createElement('ul');list.className='workspace-files';for(const file of files)list.append(text('li',`${file.name} · ${formatBytes(file.size||0)}${file.kind?' · '+file.kind:''}`));detail.append(list);}
+  if(files.length){
+   const list=document.createElement('ul');list.className='workspace-files';
+   for(const file of files){
+    const path=`/api/rooms/${encodeURIComponent(roomId)}/workspace/files/${encodeURIComponent(file.name)}`;
+    const open=memberButton(file.name,()=>attachmentViewer.open(roomId,{...file,filename:file.name},{path}));
+    const item=document.createElement('li');item.append(open,text('small',formatBytes(file.size||0)));list.append(item);
+   }
+   detail.append(list);
+  }
  }catch(e){if(current?.id===roomId)detail.replaceChildren(text('p',e.message,'form-error'));}
 }
 async function workspaceDialog(){

@@ -1,0 +1,3 @@
+# Preserve the published bundle byte-for-byte on Windows checkouts.
+apps/desktop/vendor/report-libs/mermaid.min.js -text -diff
+apps/desktop/vendor/report-libs/mermaid.LICENSE -text
