@@ -60,18 +60,18 @@ export async function pixiSmokeInPage(){
   const {createOfficePixiScene}=await import('/office-pixi-scene.js');
   const {canStand,roomContains,segmentClear}=await import('/office-scene-space.js');
   host=document.createElement('div');host.className='office-artboard';host.style.cssText='position:fixed;left:0;top:0;width:520px;height:200px;transform:none;pointer-events:none;z-index:10';document.body.append(host);
-  probe=createOfficePixiScene({document,host});probe.setRoom('smoke-office');probe.setPresentation({collapsed:false,visible:true,reducedMotion:false});
+  probe=createOfficePixiScene({document,host,onStatus:status=>{if(status?.error)runtimeErrors.push(String(status.error))}});probe.setRoom('smoke-office');probe.setPresentation({collapsed:false,visible:true,reducedMotion:false});
   const agents=[{id:'smoke-idle',sessionId:'smoke',label:'검증용 세션',provider:'claude',kind:'session',role:'participant',state:'idle',activity:'none',zone:'table',updatedAt:'smoke'},{id:'smoke-chair',sessionId:'chair',label:'검증용 좌장',provider:'claude',kind:'session',role:'chair',state:'running',activity:'responding',zone:'table',updatedAt:'smoke'},{id:'smoke-peer',sessionId:'peer',label:'검증용 참여자',provider:'codex',kind:'session',role:'participant',state:'idle',activity:'none',zone:'table',updatedAt:'smoke'}];
   const node=id=>host.querySelector('[data-agent-id="'+id+'"]');
   const members=()=>['smoke-idle','smoke-peer'].map(node);
   const atMeeting=n=>n?.dataset.seated==='true'&&!n.dataset.station;
-  const trace=()=>[...host.querySelectorAll('.office-agent')].map(n=>({id:n.dataset.id,action:n.dataset.action,state:n.dataset.state,seated:n.dataset.seated,station:n.dataset.station,x:n.dataset.currentFootx,y:n.dataset.currentFooty}));
+  const trace=()=>[...host.querySelectorAll('.office-agent')].map(n=>({id:n.dataset.id,action:n.dataset.action,transition:n.dataset.transition,state:n.dataset.state,seated:n.dataset.seated,station:n.dataset.station,routeBlocked:n.dataset.routeBlocked,visibleAlpha:n.dataset.visibleAlpha,facing:n.dataset.facing,x:n.dataset.currentFootx,y:n.dataset.currentFooty}));
   const safety={walkSamples:0,invisibleWalking:0,collisions:0,crossings:0,outside:0,occluders:new Set(),phases:new Set(),previous:new Map()};
   monitorTimer=setInterval(()=>{try{for(const n of host.querySelectorAll('.office-agent')){const d=n.dataset,p={x:Number(d.currentFootx),y:Number(d.currentFooty)},visible=Number(d.visibleAlpha??1)>.05,walking=d.transition==='walking';safety.phases.add(d.transition);for(const id of (d.occluders||'').split(',').filter(Boolean))safety.occluders.add(id);if(visible&&!roomContains(p,0))safety.outside++;if(visible&&walking){safety.walkSamples++;if(d.spriteVisible!=='true')safety.invisibleWalking++;if(!canStand(p))safety.collisions++;const before=safety.previous.get(d.id);if(before?.walking&&!segmentClear(before.p,p))safety.crossings++}safety.previous.set(d.id,{p,walking})}}catch(e){runtimeErrors.push(e.message)}},25);
   await probe.readyPromise;probe.setSnapshot({agents});
   result.officeEntryAnimated=await until(()=>members().some(n=>n?.dataset.action==='entering'));
   const settled=await until(()=>members().every(atMeeting)&&node('smoke-chair')?.dataset.crown==='true');
-  if(!settled)result.officeEntryDetails={actors:trace(),frames:Number(host.querySelector('canvas')?.dataset.frame||0)};
+  if(!settled)result.officeEntryDetails={actors:trace(),frames:Number(host.querySelector('canvas')?.dataset.frame||0),runtimeErrors:runtimeErrors.slice(0,5)};
   if(settled){
    const idle=node('smoke-idle'),canvas=host.querySelector('canvas'),offset=Number(idle.dataset.idleOffset||0),idlePose=idle.dataset.pose,startFrame=Number(canvas.dataset.frame||0);
    result.officeIdleAnimated=await until(()=>idle.dataset.action==='idle'&&idle.dataset.state==='idle'&&(idle.dataset.pose!==idlePose||Math.abs(Number(idle.dataset.idleOffset||0)-offset)>.03));
