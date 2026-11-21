@@ -10,7 +10,6 @@ import { packageWindows } from '../shells/electron/scripts/package-win.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const metadata = JSON.parse(await readFile(join(root, 'desktop/toolchains.json'), 'utf8'));
-const WINDOWS_ARCHIVE_MODULE = "$ErrorActionPreference='Stop'; Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Archive/Microsoft.PowerShell.Archive.psd1') -Force;";
 let validationLog;
 const run = (command, args, { cwd = root, capture = false } = {}) => new Promise((resolveRun, reject) => {
   if (validationLog) appendFileSync(validationLog, `\n> ${command} ${args.join(' ')}\n`);
@@ -23,7 +22,11 @@ const run = (command, args, { cwd = root, capture = false } = {}) => new Promise
   });
   child.once('error', reject); child.once('close', (code, signal) => code === 0 ? resolveRun({ stdout, stderr }) : reject(new Error(`${command} ${args.join(' ')} failed (${code ?? signal})${stderr ? `: ${stderr.slice(-16000)}` : ''}`)));
 });
-const quotedPowerShell = path => path.replace(/'/g, "''");
+async function unpackWindowsZip(archive,destination) {
+  await mkdir(destination);
+  const tar=join(process.env.SystemRoot || 'C:/Windows','System32','tar.exe');
+  await run(tar,['-xf',archive,'-C',destination]);
+}
 function buildId(sha) { return `${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${sha.slice(0, 12)}`; }
 async function mustNotExist(path) { if (existsSync(path)) throw new Error(`Refusing to overwrite existing release path: ${path}`); }
 export function validateSmokeOutput(stdout) {
@@ -65,7 +68,7 @@ export async function buildElectronRelease({ sourceRoot = root } = {}) {
   validationLog = join(output, 'validation.log');
   try {
     await run('git', ['-c', 'core.autocrlf=false', 'archive', '--format=zip', `--output=${snapshotZip}`, sha], { cwd: sourceRoot });
-    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${WINDOWS_ARCHIVE_MODULE} Expand-Archive -LiteralPath '${quotedPowerShell(snapshotZip)}' -DestinationPath '${quotedPowerShell(snapshot)}' -ErrorAction Stop`]);
+    await unpackWindowsZip(snapshotZip,snapshot);
     const tools = await prepareToolchains({ destination: join(sourceRoot, '.local', 'toolchains') });
     const node = tools.node.path;
     const npmCli = [process.env.npm_execpath, join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(path => path && existsSync(path));
@@ -81,7 +84,7 @@ export async function buildElectronRelease({ sourceRoot = root } = {}) {
     const runtime = await stageRuntime(stageDirectory, { sourceRoot: snapshot, nodeBinary: node, guardianBinary: guardian, requireGuardian: true });
     const electronArchive = await ensureVerifiedFile(metadata.electron, join(sourceRoot, '.local', 'toolchains', metadata.electron.archive));
     const electronSource = join(output, 'electron'); await mustNotExist(electronSource);
-    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${WINDOWS_ARCHIVE_MODULE} Expand-Archive -LiteralPath '${quotedPowerShell(electronArchive.path)}' -DestinationPath '${quotedPowerShell(electronSource)}' -ErrorAction Stop`]);
+    await unpackWindowsZip(electronArchive.path,electronSource);
     const appSource = join(snapshot, 'desktop', 'shells', 'electron'); const packageOutput = join(output, 'SessionRooms-Electron-win32-x64');
     const packaged = await packageWindows({ runtime: join(stageDirectory, 'runtime'), electronSource, appSource, destination: packageOutput });
     const smokeRoot=await mkdtemp(join(tmpdir(),'sr-smoke-'));
