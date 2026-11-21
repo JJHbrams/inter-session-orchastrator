@@ -9,3 +9,17 @@ test('rejects paused room before launch',async()=>{const f=fixture();f.store.pau
 test('adapter uses same-op replay as a new Chat with no prompt or focus',async()=>{const calls=[],cwd='C:/work';const adapter=createOrcaSessionCreateAdapter({ensureWorkspace:async()=>{},observe:async input=>binding(input.provider,input.cwd,input.handle,'provider-id'),run:async(c,a)=>{calls.push([c,a]);return {stdout:JSON.stringify({result:{outcome:{kind:'structured',sessionId:'orca-handle',handle:'tab'}}})}}});const outcome=await adapter.launch({provider:'codex',cwd,operationId:`1234567890123-${'b'.repeat(32)}`});assert.equal(outcome.nativeId,'provider-id');assert.ok(calls[0][1].includes('--retry-launch'));assert.deepEqual(calls[0][1].slice(4,6),['--surface','chat']);assert.ok(!calls[0][1].includes('--prompt'));assert.ok(!calls[0][1].includes('--focus'));});
 test('JSON selector absence alone permits folder registration and unknown replay stays pending',async()=>{let show=0;const adapter=createOrcaSessionCreateAdapter({run:async(_,args)=>{if(args[0]==='worktree'){if(++show===1)throw {stdout:JSON.stringify({error:{code:'selector_not_found'}})};return {stdout:'{}'};}if(args[0]==='repo')return {stdout:'{}'};throw {stdout:JSON.stringify({error:{code:'agent_session_operation_unknown',message:'unknown'}})};}});const result=await adapter.launch({provider:'codex',cwd:'C:/new',operationId:`1234567890123-${'e'.repeat(32)}`});assert.equal(result.status,'pending');});
 test('adapter registers a requested new folder once and confirms it before launch',async()=>{const calls=[];let shown=0;const adapter=createOrcaSessionCreateAdapter({observe:async input=>binding(input.provider,input.cwd,input.handle),run:async(_,args)=>{calls.push(args);if(args[0]==='worktree'){shown++;if(shown===1)throw Error('selector_not_found');return {stdout:'{}'};}if(args[0]==='repo')return {stdout:'{}'};return {stdout:JSON.stringify({result:{outcome:{kind:'structured',sessionId:'h',handle:'tab'}}})};}});await adapter.launch({provider:'claude',cwd:'C:/new',operationId:`1234567890123-${'d'.repeat(32)}`});assert.deepEqual(calls.slice(0,3).map(x=>x[0]),['worktree','repo','worktree']);assert.deepEqual(calls[1],['repo','add','--path','C:/new','--kind','folder','--json']);});
+
+test('a created Codex participant retains its selected policy through reconcile and replay',async()=>{
+ const f=fixture(()=>({status:'pending',handle:'thread'}));
+ f.launcher.createOperationId=()=> 'codex-direct:aa361f81-d499-4f0a-877d-bbd614616de7';
+ const req={provider:'codex',cwd:f.cwd,requestKey:'policy',toolApproval:'decline'};
+ const pending=await f.service.create(f.room.id,req);
+ f.launcher.reconcile=async()=>({status:'ready',nativeId:'thread',handle:'thread',binding:{provider:'codex',cwd:f.cwd,nativeId:'thread',handle:'thread',incarnation:'v1',host:'codex/local',mode:'resume',ownership:'owned',verified:true,capabilities:{transport:'codex-direct',followup:true,automaticInput:true}}});
+ assert.equal((await f.service.reconcile(f.room.id,pending.id)).status,'ready');
+ assert.equal(f.store.room(f.room.id).members[0].tool_approval,'decline');
+ assert.equal((await f.service.create(f.room.id,req)).id,pending.id);
+ assert.throws(()=>f.service.create(f.room.id,{...req,toolApproval:'inherit'}),/conflict/);
+ assert.throws(()=>f.service.create(f.room.id,{...req,provider:'claude'}),/승인/);
+ f.store.db.close();
+});

@@ -153,19 +153,19 @@ function sourceLinks(key, body) {
   });
   return remember(sourceCache, key, { body, refs }).refs;
 }
+function declaredImage(value) {
+  if(typeof value==='string' && value.startsWith('../'))return '../'+normalizeReference(value.slice(3), IMAGE_EXTENSIONS);
+  return normalizeReference(value, IMAGE_EXTENSIONS);
+}
 function reportImages(report) {
-  const key = `${report.path}\0${report.size}\0${report.mtimeMs}`,
-    cached = assetCache.get(key);
-  if (cached) return cached;
-  if (report.size > MAX_REPORT_BYTES) invalid();
-  const refs = [];
-  for (const match of readFileSync(report.path, 'utf8').matchAll(
-    /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
-  ))
-    try {
-      refs.push(normalizeReference(match[1] ?? match[2] ?? match[3] ?? '', IMAGE_EXTENSIONS));
-    } catch {}
-  return remember(assetCache, key, refs);
+  const key = `${report.path}\0${report.size}\0${report.mtimeMs}`, cached=assetCache.get(key);
+  if(cached)return cached;
+  if(report.size>MAX_REPORT_BYTES)invalid();
+  const html=readFileSync(report.path,'utf8'), refs=new Set();
+  const add=value=>{try{refs.add(declaredImage(value));}catch{}};
+  for(const match of html.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi))add(match[1]??match[2]??match[3]);
+  for(const match of html.matchAll(/!\[[^\]\r\n]{0,512}\]\(\s*([^\s()"'<>]+)\s*\)/g))add(match[1]);
+  return remember(assetCache,key,refs);
 }
 export function resolveMessageOutput(store, { roomId, sourceKind, sourceId, ref, asset = null }) {
   const source = sourceRow(store, roomId, sourceKind, sourceId),
@@ -175,8 +175,11 @@ export function resolveMessageOutput(store, { roomId, sourceKind, sourceId, ref,
   const report = checkedFile(root, reportRef);
   if (!asset) return { ...report, workspaceRoot: root, localPath: report.path };
   if (!['.html', '.htm'].includes(report.extension)) invalid();
-  const assetRef = normalizeReference(asset, IMAGE_EXTENSIONS);
-  if (!reportImages(report).includes(assetRef)) invalid();
-  const assetFile = checkedFile(resolve(report.path, '..'), assetRef);
+  const assetRef=declaredImage(asset);
+  if(!reportImages(report).has(assetRef))invalid();
+  const folders=reportRef.split('/').slice(0,-1);
+  if(assetRef.startsWith('../') && !folders.length)invalid();
+  const relativeAsset=assetRef.startsWith('../')?[...folders.slice(0,-1),assetRef.slice(3)]:[...folders,assetRef];
+  const assetFile=checkedFile(root,relativeAsset.join('/'));
   return { ...assetFile, workspaceRoot: root, localPath: assetFile.path, asset: true };
 }

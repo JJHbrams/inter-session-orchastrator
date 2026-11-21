@@ -49,3 +49,8 @@ test('a failed decision shows the server error and restores the buttons',async t
   f.area.querySelector('button').click(); await new Promise(setImmediate);
   assert.match(f.area.textContent,/만료/); assert.equal(f.area.querySelector('button').disabled,false);
 });
+
+const room=prompt=>({id:'room',members:[{session_id:'session',alias:'Codex'}],pendingPermissions:[{id:'approval',sessionId:'session',cwd:'C:/work',toolName:'명령',input:{command:'git status'},expiresAt:new Date(Date.now()+60_000).toISOString(),...prompt}]});
+test('approval card keeps one-time and deny defaults, exposing repeat only when broker labels it',async()=>{
+ const dom=new JSDOM('<div id="area"></div>'),calls=[],panel=createPermissionPanel({area:dom.window.document.querySelector('#area'),selectedRoom:()=> 'room',refresh:async()=>{},request:async(_path,options)=>calls.push(JSON.parse(options.body))});panel.render(room({}));let buttons=[...dom.window.document.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['한 번 허용','거부']);await buttons[0].click();assert.deepEqual(calls,[{allow:true}]);calls.length=0;panel.render(room({repeatLabel:'같은 명령 반복 허용'}));buttons=[...dom.window.document.querySelectorAll('button')];assert.deepEqual(buttons.map(b=>b.textContent),['한 번 허용','같은 명령 반복 허용','거부']);assert.match(dom.window.document.body.textContent,/동일한 작업/);await buttons[1].click();assert.deepEqual(calls,[{allow:true,scope:'same-command'}]);dom.window.close();
+});

@@ -1,8 +1,10 @@
 import {randomUUID} from 'node:crypto';
+import {repeatedApproval} from './repeated-approval.js';
 
 const messages = {
   permission_request_invalid:'도구 승인 요청을 확인하지 못해 실행하지 않았어.',
   permission_owner_unavailable:'원래 작업과의 연결을 확인할 수 없어 승인 카드를 표시하지 못했어.',
+  permission_policy_declined:'이 토론장의 도구 승인이 거부되어 실행하지 않았어.',
   permission_operator_denied:'운영자가 이 도구 실행을 거부했어.',
   permission_owner_changed:'승인 대기 중 작업 상태가 바뀌어 실행하지 않았어.',
   permission_timeout:'도구 승인 시간이 만료되어 실행하지 않았어.',
@@ -18,6 +20,7 @@ export class ParticipantPermissions {
     this.resolveDelivery = resolveDelivery;
     this.timeoutMs = timeoutMs;
     this.pending = new Map();
+    this.remembered = new Set();
     this.closed = false;
   }
 
@@ -29,9 +32,13 @@ export class ParticipantPermissions {
         Buffer.byteLength(JSON.stringify(input)) > 65536) return deny('permission_request_invalid');
     const owner = this.resolveDelivery(request);
     if (!owner) return deny('permission_owner_unavailable');
+    if (owner.tool_approval === 'decline') return deny('permission_policy_declined');
+    const nativeSession = request.provider === 'codex' && request.nativeSessionOption === true;
+    const repeat = nativeSession ? null : repeatedApproval(request, owner);
+    if (repeat && this.remembered.has(repeat.key)) return true;
     const id = randomUUID();
     const expiresAt = Date.now() + this.timeoutMs;
-    const prompt = {id, sessionId:owner.sessionId, cwd:owner.cwd, toolName, input, expiresAt:new Date(expiresAt).toISOString()};
+    const prompt = {id, sessionId:owner.sessionId, cwd:owner.cwd, toolName, input, expiresAt:new Date(expiresAt).toISOString(), ...(nativeSession && {nativeSessionOption:true}), ...(repeat && {repeatLabel:repeat.label})};
     return new Promise(resolve => {
       const finish = allow => {
         if (!this.pending.delete(id)) return;
@@ -42,7 +49,7 @@ export class ParticipantPermissions {
       const cancel = () => finish(deny('permission_cancelled'));
       const timer = setTimeout(() => finish(deny('permission_timeout')), this.timeoutMs);
       timer.unref?.();
-      this.pending.set(id, {roomId:owner.roomId, request, prompt, expiresAt, finish});
+      this.pending.set(id, {roomId:owner.roomId, request, prompt, expiresAt, repeat, finish});
       signal?.addEventListener('abort', cancel, {once:true});
     });
   }
@@ -51,23 +58,36 @@ export class ParticipantPermissions {
     return Array.from(this.pending.values()).filter(p => p.roomId === roomId).map(p => p.prompt);
   }
 
-  decide(roomId, id, allow) {
+  decide(roomId, id, allow, scope='once') {
     const pending = this.pending.get(id);
     if (!pending || pending.roomId !== roomId || typeof allow !== 'boolean') return false;
+    if (!['once','same-command','native-session'].includes(scope)) return false;
+    if (scope==='same-command' && (!allow || !pending.repeat)) return false;
+    if (scope==='native-session' && (!allow || !pending.prompt.nativeSessionOption)) return false;
     if (Date.now() >= pending.expiresAt) {
       pending.finish(deny('permission_timeout'));
       return false;
     }
-    if (allow && this.resolveDelivery(pending.request)?.roomId !== roomId) {
+    const owner = allow && this.resolveDelivery(pending.request);
+    if (allow && (owner?.roomId !== roomId || owner.sessionId !== pending.prompt.sessionId || owner.cwd !== pending.prompt.cwd)) {
       pending.finish(deny('permission_owner_changed'));
       return false;
     }
-    pending.finish(allow ? true : deny('permission_operator_denied'));
+    if (allow && owner.tool_approval === 'decline') {
+      pending.finish(deny('permission_policy_declined'));
+      return false;
+    }
+    if (scope === 'same-command') {
+      if (this.remembered.size >= 256) this.remembered.delete(this.remembered.values().next().value);
+      this.remembered.add(pending.repeat.key);
+    }
+    pending.finish(scope==='native-session' ? {approved:true,scope} : allow ? true : deny('permission_operator_denied'));
     return true;
   }
 
   close() {
     this.closed = true;
+    this.remembered.clear();
     for (const p of this.pending.values()) p.finish(deny('permission_shutdown'));
   }
 }
@@ -75,7 +95,7 @@ export class ParticipantPermissions {
 export function permissionOwner(store, {requestId, operationId, sessionId, provider='claude'}) {
   if (provider!=='claude' && provider!=='codex') return null;
   const row = store.db.prepare(`
-    SELECT d.id, mb.room_id AS roomId, s.id AS sessionId, s.cwd
+    SELECT d.id, mb.room_id AS roomId, mb.tool_approval, s.id AS sessionId, s.cwd
     FROM participant_dispatches p JOIN deliveries d ON d.id=p.delivery_id
     JOIN memberships mb ON mb.id=d.membership_id JOIN sessions s ON s.id=mb.session_id
     JOIN bindings b ON b.id=d.binding_id JOIN writers w ON w.session_id=s.id

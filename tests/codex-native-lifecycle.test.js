@@ -7,6 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {findCodexTurn} from '../adapters/codex/thread-history.js';
 import {createCodexSessionLauncher} from '../adapters/codex/session-create.js';
+import {verifyCodexThread} from '../adapters/codex/thread-identity.js';
 
 test('native history correlates the exact sole input and final answer even if a later turn exists',t=>{
   const home=mkdtempSync(join(tmpdir(),'rooms-native-history-'));
@@ -51,4 +52,26 @@ test('creating and reconciling a native session reuses the saved handle without 
   assert.equal((await launcher.reconcile({...input,handle:id})).nativeId,id);
   assert.equal((await launcher.reconcile({...input,handle:null})).status,'pending');
   assert.deepEqual(calls,['thread/start','saved','thread/name/set','close']);
+});
+
+test('verified Codex identity exposes only its own sanitized native access metadata',async t=>{
+  const home=mkdtempSync(join(tmpdir(),'rooms-native-identity-')),id=randomUUID(),cwd=process.cwd();
+  const db=new DatabaseSync(join(home,'state_5.sqlite'));
+  t.after(()=>{db.close();rmSync(home,{recursive:true,force:true});});
+  db.exec('CREATE TABLE threads(id,cwd,archived,approval_mode,sandbox_policy)');
+  db.prepare('INSERT INTO threads VALUES(?,?,?,?,?)').run(id,cwd,0,'on-request',JSON.stringify({type:'managed',file_system:{}}));
+  const verified=await verifyCodexThread({provider:'codex',host:'codex/local',nativeId:id,cwd},{codexHome:home});
+  assert.deepEqual(verified.capabilities.nativeAccess,{approvalPolicy:'on-request',sandboxMode:'managed'});
+  db.prepare('UPDATE threads SET approval_mode=?, sandbox_policy=? WHERE id=?').run('unsafe value','../../broad',id);
+  const sanitized=await verifyCodexThread({provider:'codex',host:'codex/local',nativeId:id,cwd},{codexHome:home});
+  assert.equal(sanitized.capabilities.nativeAccess,undefined);
+});
+
+test('old Codex thread schema remains resumable without policy columns',async t=>{
+  const home=mkdtempSync(join(tmpdir(),'rooms-native-legacy-')),id=randomUUID(),cwd=process.cwd();
+  const db=new DatabaseSync(join(home,'state_5.sqlite'));
+  t.after(()=>{db.close();rmSync(home,{recursive:true,force:true});});
+  db.exec('CREATE TABLE threads(id,cwd,archived)');db.prepare('INSERT INTO threads VALUES(?,?,?)').run(id,cwd,0);
+  const verified=await verifyCodexThread({provider:'codex',host:'codex/local',nativeId:id,cwd},{codexHome:home});
+  assert.equal(verified.verified,true);assert.equal(verified.capabilities.nativeAccess,undefined);
 });

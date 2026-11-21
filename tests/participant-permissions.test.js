@@ -56,3 +56,41 @@ test('ownerless requests never show a card and expired cards report a timeout', 
   t.mock.timers.tick(100);
   assert.equal((await second).reasonCode, 'permission_timeout');
 });
+
+test('operator may remember one exact command within its verified operation only', async () => {
+  let current = {...owner};
+  const broker = new ParticipantPermissions(()=>current);
+  const call = {...request,operationId:'op',requestId:'r'};
+  const wait = broker.request(call);
+  const [card] = broker.forRoom('room');
+  assert.ok(card.repeatLabel);
+  assert.equal(broker.decide('room',card.id,true,'same-command'),true);
+  assert.equal(await wait,true);
+  assert.equal(broker.request({...call,input:{command:'git status',description:'read status again'}}),true);
+  current={...owner,tool_approval:'decline'};
+  assert.equal(broker.request(call).reasonCode,'permission_policy_declined');
+  current=owner;
+  for (const changed of [{...call,input:{command:'git diff'}},{...call,operationId:'next'},{...call,requestId:'next'}]) {
+    const waiting=broker.request(changed), [next]=broker.forRoom('room');
+    assert.ok(next);
+    broker.decide('room',next.id,false);
+    assert.equal((await waiting).approved,false);
+  }
+  broker.close();
+});
+test('provider-advertised session approval requires an explicit protected decision', async () => {
+  let current=owner;
+  const broker=new ParticipantPermissions(()=>current);
+  const raw={...request,operationId:'op',requestId:'r',provider:'codex',nativeSessionOption:true,toolName:'Codex 명령'};
+  const waiting=broker.request(raw), [card]=broker.forRoom('room');
+  assert.equal(card.nativeSessionOption,true);
+  assert.equal(broker.decide('other',card.id,true,'native-session'),false);
+  assert.equal(broker.decide('room',card.id,true,'native-session'),true);
+  assert.deepEqual(await waiting,{approved:true,scope:'native-session'});
+  const basic=broker.request({...raw,nativeSessionOption:false}), [next]=broker.forRoom('room');
+  assert.equal(broker.decide('room',next.id,true,'native-session'),false);
+  current={...owner,tool_approval:'decline'};
+  assert.equal(broker.decide('room',next.id,true),false);
+  assert.equal((await basic).reasonCode,'permission_policy_declined');
+  broker.close();
+});

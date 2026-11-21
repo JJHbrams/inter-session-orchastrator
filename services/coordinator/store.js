@@ -40,7 +40,7 @@ export class Store {
     CREATE TABLE IF NOT EXISTS chair_runs(id TEXT PRIMARY KEY,room_id TEXT NOT NULL REFERENCES rooms(id),delivery_id TEXT REFERENCES deliveries(id),request_key TEXT,kind TEXT NOT NULL,status TEXT NOT NULL,error TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,provider TEXT,model TEXT,effort TEXT,settings_revision INTEGER,UNIQUE(room_id,request_key));
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,room_id TEXT NOT NULL REFERENCES rooms(id),uploaded_by TEXT,filename TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,sha256 TEXT NOT NULL,data BLOB NOT NULL,request_key TEXT,created_at TEXT NOT NULL,UNIQUE(room_id,uploaded_by,request_key));
     CREATE TABLE IF NOT EXISTS message_attachments(message_id TEXT NOT NULL REFERENCES messages(id),attachment_id TEXT NOT NULL REFERENCES attachments(id),ordinal INTEGER NOT NULL,PRIMARY KEY(message_id,attachment_id),UNIQUE(message_id,ordinal));
-  `); for(const sql of ["ALTER TABLE rooms ADD COLUMN cwd TEXT","ALTER TABLE rooms ADD COLUMN channel_id TEXT","ALTER TABLE rooms ADD COLUMN paused_at TEXT","ALTER TABLE rooms ADD COLUMN request_budget INTEGER NOT NULL DEFAULT 20","ALTER TABLE rooms ADD COLUMN round_budget INTEGER NOT NULL DEFAULT 3","ALTER TABLE channels ADD COLUMN archived_at TEXT","ALTER TABLE messages ADD COLUMN reply_request_id TEXT","ALTER TABLE deliveries ADD COLUMN live_peer_eligible INTEGER NOT NULL DEFAULT 0","ALTER TABLE deliveries ADD COLUMN preflight_code TEXT","ALTER TABLE deliveries ADD COLUMN preflight_checked_at TEXT","ALTER TABLE messages ADD COLUMN sender_role TEXT","ALTER TABLE messages ADD COLUMN decision_id TEXT","ALTER TABLE chair_runs ADD COLUMN output_json TEXT","ALTER TABLE sessions ADD COLUMN alias TEXT","ALTER TABLE sessions ADD COLUMN avatar TEXT","ALTER TABLE memberships ADD COLUMN automatic_input INTEGER","ALTER TABLE chairs ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'","ALTER TABLE chairs ADD COLUMN model TEXT","ALTER TABLE chairs ADD COLUMN effort TEXT","ALTER TABLE chairs ADD COLUMN settings_revision INTEGER NOT NULL DEFAULT 1","ALTER TABLE chair_runs ADD COLUMN provider TEXT","ALTER TABLE chair_runs ADD COLUMN model TEXT","ALTER TABLE chair_runs ADD COLUMN effort TEXT","ALTER TABLE chair_runs ADD COLUMN settings_revision INTEGER"])try{this.db.exec(sql)}catch{} this.db.exec("UPDATE chairs SET provider=COALESCE(provider,'claude'),settings_revision=COALESCE(settings_revision,1)"); this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS sessions_alias_unique ON sessions(alias) WHERE alias IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS messages_reply_request_unique ON messages(reply_request_id) WHERE reply_request_id IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS evidence_unique ON evidence(attempt_id,kind,source,reference);'); this.assignPersonas(); this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS messages_decision_unique ON messages(decision_id) WHERE decision_id IS NOT NULL;'); }
+  `); for(const sql of ["ALTER TABLE rooms ADD COLUMN cwd TEXT","ALTER TABLE rooms ADD COLUMN channel_id TEXT","ALTER TABLE rooms ADD COLUMN paused_at TEXT","ALTER TABLE rooms ADD COLUMN request_budget INTEGER NOT NULL DEFAULT 20","ALTER TABLE rooms ADD COLUMN round_budget INTEGER NOT NULL DEFAULT 3","ALTER TABLE channels ADD COLUMN archived_at TEXT","ALTER TABLE messages ADD COLUMN reply_request_id TEXT","ALTER TABLE deliveries ADD COLUMN live_peer_eligible INTEGER NOT NULL DEFAULT 0","ALTER TABLE deliveries ADD COLUMN preflight_code TEXT","ALTER TABLE deliveries ADD COLUMN preflight_checked_at TEXT","ALTER TABLE messages ADD COLUMN sender_role TEXT","ALTER TABLE messages ADD COLUMN decision_id TEXT","ALTER TABLE chair_runs ADD COLUMN output_json TEXT","ALTER TABLE sessions ADD COLUMN alias TEXT","ALTER TABLE sessions ADD COLUMN avatar TEXT","ALTER TABLE memberships ADD COLUMN automatic_input INTEGER","ALTER TABLE memberships ADD COLUMN tool_approval TEXT NOT NULL DEFAULT 'inherit'","ALTER TABLE chairs ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'","ALTER TABLE chairs ADD COLUMN model TEXT","ALTER TABLE chairs ADD COLUMN effort TEXT","ALTER TABLE chairs ADD COLUMN settings_revision INTEGER NOT NULL DEFAULT 1","ALTER TABLE chair_runs ADD COLUMN provider TEXT","ALTER TABLE chair_runs ADD COLUMN model TEXT","ALTER TABLE chair_runs ADD COLUMN effort TEXT","ALTER TABLE chair_runs ADD COLUMN settings_revision INTEGER"])try{this.db.exec(sql)}catch{} this.db.exec("UPDATE chairs SET provider=COALESCE(provider,'claude'),settings_revision=COALESCE(settings_revision,1)"); this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS sessions_alias_unique ON sessions(alias) WHERE alias IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS messages_reply_request_unique ON messages(reply_request_id) WHERE reply_request_id IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS evidence_unique ON evidence(attempt_id,kind,source,reference);'); this.assignPersonas(); this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS messages_decision_unique ON messages(decision_id) WHERE decision_id IS NOT NULL;'); }
   assignPersonas(){const rows=this.db.prepare('SELECT id,alias,avatar FROM sessions ORDER BY created_at,id').all();const used=new Set(rows.map(x=>x.alias).filter(Boolean));let ordinal=0;for(const row of rows){if(!row.alias||!row.avatar){const p=personaFor(ordinal,used);used.add(p.alias);this.db.prepare('UPDATE sessions SET alias=COALESCE(alias,?),avatar=COALESCE(avatar,?) WHERE id=?').run(p.alias,p.avatar,row.id);}ordinal++;}}
   tx(fn) { if(this._tx)return fn(); this._tx=true;this.db.exec('BEGIN IMMEDIATE'); try { const out = fn(); this.db.exec('COMMIT'); return out; } catch (e) { this.db.exec('ROLLBACK'); throw e; } finally {this._tx=false;} }
   event(roomId, event, payload) { this.db.prepare('INSERT INTO events VALUES(?,?,?,?,?)').run(id(), roomId, event, JSON.stringify(payload), now()); }
@@ -62,6 +62,24 @@ export class Store {
   createRoom(name,channelId=null,cwd=null) { requireText(name, 'name', 120); return this.tx(() => { if(channelId){const channel=this.db.prepare('SELECT * FROM channels WHERE id=?').get(channelId);if(!channel)throw Error('channel not found');if(channel.archived_at)throw Error('channel is archived');}const room = { id:id(), name:name.trim(), created_at:now(),channel_id:channelId,cwd }; this.db.prepare('INSERT INTO rooms(id,name,archived_at,created_at,channel_id,cwd) VALUES(?,?,NULL,?,?,?)').run(room.id,room.name,room.created_at,channelId,cwd); this.event(room.id,'room.created',room); return room; }); }
   setWorkspace(roomId,cwd){const r=this.db.prepare('UPDATE rooms SET cwd=? WHERE id=? AND archived_at IS NULL').run(cwd,roomId);if(!r.changes)throw Error('room unavailable');this.event(roomId,'room.workspace',{cwd});return this.room(roomId);}
   setAutomation(roomId,sessionId,enabled){if(typeof enabled!=='boolean')throw Error('enabled must be boolean');return this.tx(()=>{const m=this.db.prepare('SELECT * FROM memberships WHERE room_id=? AND session_id=? AND left_at IS NULL AND read_only=0').get(roomId,sessionId),b=this.db.prepare('SELECT * FROM bindings WHERE session_id=? AND active=1').get(sessionId),caps=b&&JSON.parse(b.capabilities||'{}'),direct=caps?.transport==='claude-direct'||caps?.transport==='codex-direct';if(!m||!b||(!direct&&b.mode!=='live_attach')||!b.handle||!b.incarnation||!b.verified_at)throw Error('정확히 연결된 쓰기 가능한 세션이 필요해.');if(this.chair(roomId)?.session_id===sessionId)throw Error('좌장은 별도 자동 전달 경로를 사용해.');if(caps.transport==='codex-direct')this.db.prepare('UPDATE memberships SET automatic_input=? WHERE id=?').run(Number(enabled),m.id);else{caps.automaticInput=enabled;caps.wake=enabled;this.db.prepare('UPDATE bindings SET capabilities=? WHERE id=?').run(JSON.stringify(caps),b.id);}this.event(roomId,'session.automation',{sessionId,enabled});return {enabled};});}
+  setToolApproval(roomId,sessionId,toolApproval) {
+    if (!['inherit','decline'].includes(toolApproval)) throw Error('invalid tool approval');
+    return this.tx(()=>{
+      const member=this.db.prepare(`SELECT m.id,m.role,m.tool_approval,b.capabilities,b.mode FROM memberships m
+        JOIN rooms r ON r.id=m.room_id LEFT JOIN bindings b ON b.session_id=m.session_id AND b.active=1
+        WHERE m.room_id=? AND m.session_id=? AND m.left_at IS NULL AND r.archived_at IS NULL`).get(roomId,sessionId);
+      if (!member || member.role==='chair') throw Error('active participant membership required');
+      if (member.tool_approval===toolApproval) return {toolApproval};
+      const transport=JSON.parse(member.capabilities||'{}').transport;
+      if (toolApproval==='decline' && member.mode!=='read_only' && !['claude-direct','codex-direct'].includes(transport))
+        throw Error('이 연결의 도구 승인은 원래 세션에서 관리해.');
+      const active=this.db.prepare("SELECT 1 FROM deliveries WHERE membership_id=? AND state IN ('claimed','submitting','accepted','running','unknown') LIMIT 1").get(member.id);
+      if (active) throw Error('active delivery prevents tool approval change');
+      this.db.prepare('UPDATE memberships SET tool_approval=? WHERE id=?').run(toolApproval,member.id);
+      this.event(roomId,'session.tool_approval',{sessionId,toolApproval});
+      return {toolApproval};
+    });
+  }
   renameRoom(roomId,name){requireText(name,'name',120);return this.tx(()=>{const r=this.db.prepare('UPDATE rooms SET name=? WHERE id=?').run(name.trim(),roomId);if(!r.changes)throw Error('room not found');const room=this.db.prepare('SELECT * FROM rooms WHERE id=?').get(roomId);this.event(roomId,'room.renamed',{name:room.name});return room;});}
   limits(roomId,requestBudget,roundBudget){for(const n of [requestBudget,roundBudget])if(!Number.isInteger(n)||n<1||n>100)throw Error('limits must be integers from 1 to 100');const r=this.db.prepare('UPDATE rooms SET request_budget=?,round_budget=? WHERE id=? AND archived_at IS NULL').run(requestBudget,roundBudget,roomId);if(!r.changes)throw Error('room unavailable');}
   rooms() { return this.db.prepare('SELECT * FROM rooms ORDER BY created_at DESC').all(); }
@@ -106,7 +124,7 @@ export class Store {
     for(const room of this.db.prepare('SELECT room_id FROM memberships WHERE session_id=? AND left_at IS NULL').all(session.id))this.event(room.room_id,'session.claude-direct',{sessionId:session.id,previousBindingId:prior?.id||null,bindingId:result.binding.id});
     return result;
   }); }
-  migrateCodexDirect(roomId,verified,{automaticInput=false,readOnly=false}={}) { return this.tx(()=>{
+  migrateCodexDirect(roomId,verified,{automaticInput=false,readOnly=false,toolApproval}={}) { return this.tx(()=>{
     const localHosts=new Set(['orca/local','codex/local','local']),cwdKey=codexCwdKey(verified?.cwd);
     if(typeof readOnly!=='boolean'||!verified?.verified||verified.provider!=='codex'||verified.capabilities?.transport!=='codex-direct'||verified.mode!=='resume'||!cwdKey||!localHosts.has(verified.host)||verified.profile!=='default')throw Error('verified local Codex direct binding required');
     if(!this.db.prepare('SELECT 1 FROM rooms WHERE id=? AND archived_at IS NULL AND paused_at IS NULL').get(roomId))throw Error('room unavailable or paused');
@@ -117,14 +135,20 @@ export class Store {
     const membership=session&&this.db.prepare('SELECT * FROM memberships WHERE room_id=? AND session_id=?').get(roomId,session.id);
     const prior=session&&this.db.prepare('SELECT * FROM bindings WHERE session_id=? AND active=1').get(session.id);
     if(readOnly){
-      if(session)return {session,binding:prior,membership:this.join(roomId,session.id,true)};
+      if(session)return {session,binding:prior,membership:this.join(roomId,session.id,true,{toolApproval})};
       const result=this.registerSession({...verified,mode:'read_only',verified:false,capabilities:{followup:false,automaticInput:false}});
-      return {...result,membership:this.join(roomId,result.session.id,true)};
+      return {...result,membership:this.join(roomId,result.session.id,true,{toolApproval})};
     }
     if(session&&JSON.parse(prior?.capabilities||'{}').transport==='codex-direct'){
       if(typeof automaticInput!=='boolean')throw Error('automaticInput must be boolean');
-      const joined=this.join(roomId,session.id,false);
+      const joined=this.join(roomId,session.id,false,{toolApproval});
       this.db.prepare('UPDATE memberships SET automatic_input=? WHERE id=?').run(Number(automaticInput),joined.id);
+      const previous=JSON.parse(prior.capabilities||'{}'), observed=verified.capabilities.nativeAccess||null;
+      if(JSON.stringify(previous.nativeAccess||null)!==JSON.stringify(observed)){
+        if(observed)previous.nativeAccess=observed;else delete previous.nativeAccess;
+        prior.capabilities=JSON.stringify(previous);
+        this.db.prepare('UPDATE bindings SET capabilities=? WHERE id=?').run(prior.capabilities,prior.id);
+      }
       return {session,binding:prior,membership:{...joined,automatic_input:Number(automaticInput)}};
     }
     const hasDispatches=!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='participant_dispatches'").get();
@@ -141,7 +165,7 @@ export class Store {
         ${noDispatch}`).all(session.id,roomId,prior?.id||''):[];
     const result=this.registerSession({...verified,host:session?.host||verified.host,cwd:session?.cwd||verified.cwd,profile:session?.profile||verified.profile,ownership:prior?.ownership||verified.ownership,capabilities:{...verified.capabilities,automaticInput},policyRevision:prior?.policy_revision||verified.policyRevision||null});
     if(session&&result.session.id!==session.id)throw Error('direct migration must preserve the original session');
-    const joined=this.join(roomId,result.session.id,false);
+    const joined=this.join(roomId,result.session.id,false,{toolApproval});
     this.db.prepare('UPDATE memberships SET automatic_input=? WHERE id=?').run(Number(automaticInput),joined.id);
     for(const delivery of safeQueued)this.db.prepare('UPDATE deliveries SET binding_id=?,policy_revision=? WHERE id=?').run(result.binding.id,result.binding.policy_revision,delivery.id);
     this.event(roomId,'session.codex-direct',{sessionId:result.session.id,previousBindingId:prior?.id||null,bindingId:result.binding.id});
@@ -155,7 +179,7 @@ export class Store {
     for(const row of this.db.prepare('SELECT room_id FROM memberships WHERE session_id=? AND left_at IS NULL').all(sessionId))this.event(row.room_id,'session.model-settings',{sessionId,model:observed.model,effort:observed.effort,action:'observe'});
     return {saved:true,observed};
   });}
-  join(roomId, sessionId, readOnly=true) { return this.tx(()=> { if(!this.db.prepare('SELECT 1 FROM rooms WHERE id=? AND archived_at IS NULL').get(roomId)) throw new Error('room unavailable'); const m={id:id(),room_id:roomId,session_id:sessionId,role:'member',read_only:readOnly?1:0,automatic_input:null,joined_at:now(),left_at:null}; this.db.prepare("INSERT INTO memberships(id,room_id,session_id,role,read_only,automatic_input,joined_at,left_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(room_id,session_id) DO UPDATE SET read_only=excluded.read_only,joined_at=excluded.joined_at,left_at=NULL,role='member'").run(...Object.values(m)); const actual=this.db.prepare('SELECT id,automatic_input FROM memberships WHERE room_id=? AND session_id=?').get(roomId,sessionId);m.id=actual.id;m.automatic_input=actual.automatic_input; this.event(roomId,'membership.joined',{sessionId,readOnly}); return m; }); }
+  join(roomId, sessionId, readOnly=true,{toolApproval}={}) { return this.tx(()=> { if(toolApproval!==undefined&&!['inherit','decline'].includes(toolApproval))throw Error('invalid tool approval'); if(!this.db.prepare('SELECT 1 FROM rooms WHERE id=? AND archived_at IS NULL').get(roomId)) throw new Error('room unavailable'); const m={id:id(),room_id:roomId,session_id:sessionId,role:'member',read_only:readOnly?1:0,automatic_input:null,joined_at:now(),left_at:null}; this.db.prepare("INSERT INTO memberships(id,room_id,session_id,role,read_only,automatic_input,joined_at,left_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(room_id,session_id) DO UPDATE SET read_only=excluded.read_only,joined_at=excluded.joined_at,left_at=NULL,role='member'").run(...Object.values(m)); if(toolApproval!==undefined)this.setToolApproval(roomId,sessionId,toolApproval);const actual=this.db.prepare('SELECT id,automatic_input,tool_approval FROM memberships WHERE room_id=? AND session_id=?').get(roomId,sessionId);m.id=actual.id;m.automatic_input=actual.automatic_input;m.tool_approval=actual.tool_approval; this.event(roomId,'membership.joined',{sessionId,readOnly}); return m; }); }
   leave(roomId,sessionId) {
     return this.tx(()=>{
       if(this.chair(roomId)?.session_id===sessionId)throw Error('전용 좌장은 토론장 중지로 제어해줘.');

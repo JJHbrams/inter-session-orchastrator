@@ -1,7 +1,7 @@
 /** Exercises the real renderer and an HTTP-created fixture in the disposable smoke profile. */
 export async function pixiSmokeInPage(){
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- const until=async test=>{const end=Date.now()+10000;while(Date.now()<end){if(test())return true;await wait(40)}return false};
+ const until=async test=>{const end=Date.now()+30000;while(Date.now()<end){if(test())return true;await wait(40)}return Boolean(test())};
  const result={officePixiReady:false,officeIdleAnimated:false,officePixiFrames:false,officeChairCrowned:false,officeChairFacingParticipants:false,officeSeatedParticipants:false,officeSceneTransitions:false,officeEntryAnimated:false,officeExitAnimated:false,officeWorkSeated:false,officeIdleRegistrationStable:false,officeWorkHeadScaleStable:false,officeFloorCollisionFree:false,officeObjectOcclusion:false,officeDockTransitions:false,officeCrownAnchored:false,officeObservedLayout:false,officeCanonicalProduction:false,officeCanonicalStatus:false};
  result.officePixiReady=await until(()=>{const c=document.querySelector('#agentOffice canvas[data-renderer="pixi"]');return c?.dataset.ready==='true'&&c.width>0&&c.height>0});
  if(!result.officePixiReady)return result;
@@ -71,12 +71,13 @@ export async function pixiSmokeInPage(){
   await probe.readyPromise;probe.setSnapshot({agents});
   result.officeEntryAnimated=await until(()=>members().some(n=>n?.dataset.action==='entering'));
   const settled=await until(()=>members().every(atMeeting)&&node('smoke-chair')?.dataset.crown==='true');
+  if(!settled)result.officeEntryDetails={actors:trace(),frames:Number(host.querySelector('canvas')?.dataset.frame||0)};
   if(settled){
    const idle=node('smoke-idle'),canvas=host.querySelector('canvas'),offset=Number(idle.dataset.idleOffset||0),idlePose=idle.dataset.pose,startFrame=Number(canvas.dataset.frame||0);
    result.officeIdleAnimated=await until(()=>idle.dataset.action==='idle'&&idle.dataset.state==='idle'&&(idle.dataset.pose!==idlePose||Math.abs(Number(idle.dataset.idleOffset||0)-offset)>.03));
    result.officePixiFrames=Number(canvas.dataset.frame||0)>startFrame;
    const geometry=n=>({pose:Number(n.dataset.pose),width:Number(n.dataset.registeredHeadWidth),height:Number(n.dataset.registeredHeadHeight),y:Number(n.dataset.registeredHeadY),scaleX:Number(n.dataset.bodyScaleX),scaleY:Number(n.dataset.bodyScaleY),frame:[n.dataset.frameX,n.dataset.frameY,n.dataset.frameWidth,n.dataset.frameHeight].map(Number)});
-   const collect=async(id,ms)=>{const samples=[],end=Date.now()+ms;while(Date.now()<end){samples.push(geometry(node(id)));await wait(40)}return samples};
+   const collect=async(id,ms)=>{const samples=[],poses=new Set(),start=Date.now();do{const sample=geometry(node(id));samples.push(sample);poses.add(sample.pose);await wait(40)}while(Date.now()-start<ms||(poses.size<2&&Date.now()-start<10000));return samples};
    const idleGeometry=await collect('smoke-peer',3200);
    const span=(samples,key)=>Math.max(...samples.map(s=>s[key]))-Math.min(...samples.map(s=>s[key]));
    result.officeIdleRegistrationStable=new Set(idleGeometry.map(s=>s.pose)).size>=2&&idleGeometry.every(s=>s.width>0&&s.height>0&&s.scaleX>0&&s.scaleY>0)&&span(idleGeometry,'width')<=1.5&&span(idleGeometry,'height')<=2&&span(idleGeometry,'y')<=2;

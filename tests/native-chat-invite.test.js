@@ -61,7 +61,7 @@ test('actual manual Codex dialog submits direct after typing identity and never 
  writable.checked=true;writable.dispatchEvent(new document.defaultView.Event('change'));
  assert.equal(automatic.checked,true); assert.equal(automatic.disabled,false);
  await document.querySelector('form').onsubmit({preventDefault(){}});
- assert.deepEqual(calls,[{path:'/api/sessions/codex-direct',body:{provider:'codex',nativeId:'typed-thread',cwd:'C:/typed',host:'codex/local',profile:'default',roomId:'room-fixed',readOnly:false,automaticInput:true}}]);
+ assert.deepEqual(calls,[{path:'/api/sessions/codex-direct',body:{provider:'codex',nativeId:'typed-thread',cwd:'C:/typed',host:'codex/local',profile:'default',roomId:'room-fixed',readOnly:false,automaticInput:true,toolApproval:'inherit'}}]);
 });
 
 test('legacy local catalog and read-only upgrade dialogs use direct submit without a duplicate room join',async()=>{
@@ -111,6 +111,10 @@ test('Codex direct members show direct transport, hide Orca-only controls, and r
  assert.equal([...result.element.querySelectorAll('button')].some(b=>b.textContent==='원래 출력 보기'),false);
  assert.equal([...result.element.querySelectorAll('button')].some(b=>b.textContent==='참여 정보 발급'),false);
  assert.ok([...result.element.querySelectorAll('button')].some(b=>b.textContent.includes('자동 전달')));
+});
+
+test('direct membership exposes an accessible per-room approval policy without claiming to change sandbox',async()=>{
+ const member={id:'m',session_id:'s',alias:'Saved Codex',provider:'codex',native_id:'thread-42',cwd:'C:/work',mode:'resume',handle:'thread-42',incarnation:'history:1',tool_approval:'decline',capabilities:{transport:'codex-direct',automaticInput:false,followup:true,nativeAccess:{approvalPolicy:'on-request',sandboxMode:'workspace-write'}}};const room={id:'r',members:[member],deliveries:[],chair:null,chair_runs:[]},document=new JSDOM('<main></main>').window.document;let changed='';const result=renderSessionDetail({document,room,member,view:sessionPresentation(room,member),avatar:()=>document.createElement('span'),actions:{settings(){},output(){},automation(){},toolApproval:value=>{changed=value},reinvite(){},provision(){},leave(){},recheck(){},reconcile(){}}});const select=result.element.querySelector('select[aria-label="도구 승인 정책"]');assert.equal(select.value,'decline');assert.match(result.element.textContent,/원래 앱에서 실행하는 작업/);assert.match(result.element.textContent,/sandbox: workspace-write/);select.value='inherit';await select.onchange();assert.equal(changed,'inherit');
 });
 
 test('server reserves native registration for verification endpoint and routes native deliveries',async()=>{

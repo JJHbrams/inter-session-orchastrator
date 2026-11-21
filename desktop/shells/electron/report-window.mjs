@@ -171,6 +171,24 @@ function requestParts(url) {
 export function reportProtocolUrl(token, path) {
   return `${ROOM_REPORT_SCHEME}://report/${encodeURIComponent(token)}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
+// Some generated reports embed Markdown with images in a sibling experiment.
+// Expose only the named image after checking it against this room's workspace.
+async function mapSiblingImages(html, directory, workspaceRoot, token) {
+  const pattern = /(!\[[^\]\r\n]{0,512}\]\(\s*|<img\b[^<>]{0,1024}?\bsrc\s*=\s*["'])(\.\.\/(?:[\w -]+\/)*[\w .-]+\.(?:png|jpe?g|webp|gif|svg))(?=[)"'\s])/gi;
+  const paths = new Map(), urls = new Map();
+  for (const [, , ref] of html.matchAll(pattern)) {
+    if (urls.has(ref) || urls.size >= 512 || ref.slice(3).split('/').some(part=>part.startsWith('.'))) continue;
+    try {
+      const path = await canonicalReportAsset(resolve(directory, ref), workspaceRoot);
+      if (!(await lstat(path)).isFile()) continue;
+      const id = randomUUID();
+      paths.set(id, path);
+      urls.set(ref,reportProtocolUrl(token,'__images__/'+id));
+    } catch { /* Unavailable image references remain visible in the original document. */ }
+  }
+  return {paths, html:html.replace(pattern,(original,prefix,ref)=>urls.has(ref)?prefix+urls.get(ref):original)};
+}
+
 function rewrittenHtml(source, markedUrl, mermaidUrl) {
   return source
     .replace(
@@ -207,6 +225,7 @@ export async function createRoomReportWindow({
     entryUrl = reportProtocolUrl(token, entry),
     markedUrl = reportProtocolUrl(token, '__bundled__/marked.min.js'),
     mermaidShimUrl = reportProtocolUrl(token, '__bundled__/mermaid-shim.mjs');
+  const mapped = await mapSiblingImages(await readFile(report.localPath,'utf8'), directory, report.workspaceRoot, token);
   await reportSession.protocol.handle(ROOM_REPORT_SCHEME, async (request) => {
     try {
       const url = new URL(request.url);
@@ -232,9 +251,14 @@ export async function createRoomReportWindow({
         return new Response(await readFile(mermaidPath), {
           headers: { 'content-type': 'text/javascript; charset=utf-8' }
         });
+      if (parts.length === 2 && parts[0] === '__images__' && mapped.paths.has(parts[1])) {
+        const path = await canonicalReportAsset(mapped.paths.get(parts[1]), report.workspaceRoot);
+        const response = await net.fetch(pathToFileURL(path).toString());
+        return new Response(response.body,{status:response.status,headers:{'content-type':contentType(path),'x-content-type-options':'nosniff'}});
+      }
       if (parts.length === 1 && parts[0] === entry)
         return new Response(
-          rewrittenHtml(await readFile(report.localPath, 'utf8'), markedUrl, mermaidShimUrl),
+          rewrittenHtml(mapped.html, markedUrl, mermaidShimUrl),
           { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP } }
         );
       if (!STATIC_EXTENSIONS.has(extname(parts.at(-1)).toLowerCase()))

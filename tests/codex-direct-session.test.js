@@ -89,3 +89,24 @@ test('only the correlated Codex turn can request one-time tool approval',async()
   client.onNotification('turn/completed',{threadId:nativeId,turn:{id:'turn'}});
   assert.deepEqual(await client.onRequest(method,p,4),{decision:'decline'});await f.adapter.close();
 });
+
+test('passes provider-verified native policy to the approval card',async()=>{
+  const asked=[];const policy={approvalPolicy:'on-request',approvalsReviewer:'auto_review',sandboxMode:'managed'};
+  const f=fixture({verifyThread:async()=>({...binding,verified:true,capabilities:{nativeAccess:policy}}),requestPermission:async r=>{asked.push(r);return true;}});
+  const {receipt}=await f.adapter.send(binding,binding,prompt,requestId);
+  const p={threadId:nativeId,turnId:'turn',itemId:'tool',command:'git status',cwd:binding.cwd,availableDecisions:['accept','decline']};
+  const client=f.client();client.onNotification('item/started',{...p,item:{type:'userMessage',clientId:receipt.operationId,content:[{type:'text',text:prompt}]}});
+  assert.deepEqual(await client.onRequest('item/commandExecution/requestApproval',p,1),{decision:'accept'});
+  assert.deepEqual(f.calls.find(c=>c.method==='thread/resume').params,{threadId:nativeId,excludeTurns:true,approvalPolicy:'on-request',approvalsReviewer:'auto_review'});assert.deepEqual(receipt.nativeAccess,policy);assert.deepEqual(asked[0].nativeAccess,policy);assert.equal(asked[0].nativeSessionOption,false);await f.adapter.close();
+});
+
+test('uses a native session approval only when Codex explicitly offers it',async()=>{
+  const asked=[];const f=fixture({requestPermission:async r=>{asked.push(r);return {approved:true,scope:'native-session'};}});
+  const {receipt}=await f.adapter.send(binding,binding,prompt,requestId);
+  const base={threadId:nativeId,turnId:'turn',itemId:'tool',command:'git status',cwd:binding.cwd};
+  const client=f.client();client.onNotification('item/started',{...base,item:{type:'userMessage',clientId:receipt.operationId,content:[{type:'text',text:prompt}]}});
+  assert.deepEqual(await client.onRequest('item/commandExecution/requestApproval',{...base,availableDecisions:['accept','decline']},1),{decision:'decline'});
+  assert.equal(asked[0].nativeSessionOption,false);
+  assert.deepEqual(await client.onRequest('item/commandExecution/requestApproval',{...base,availableDecisions:['accept','acceptForSession','decline']},2),{decision:'acceptForSession'});
+  assert.equal(asked[1].nativeSessionOption,true);await f.adapter.close();
+});

@@ -86,10 +86,11 @@ test('isolated report protocol serves sibling and descendant assets plus only th
   await mkdir(join(dir, 'crops', 'fig'), { recursive: true });
   await writeFile(
     entry,
-    '<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script><img src="img/a.jpg"><img src="crops/fig/b.png">'
+    '<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script><img src="img/a.jpg"><img src="crops/fig/b.png">![reference](../shared.png)'
   );
   await writeFile(join(dir, 'img', 'a.jpg'), 'jpg');
   await writeFile(join(dir, 'crops', 'fig', 'b.png'), 'png');
+  await writeFile(join(root,'shared.png'),'png');
   await writeFile(marked, 'window.marked={parse:x=>x}');
   let handler, requestHook;
   const reportSession = {
@@ -139,8 +140,15 @@ test('isolated report protocol serves sibling and descendant assets plus only th
   assert.match(start, /small_dense_source\.html$/);
   assert.equal(new URL(start).protocol, `${ROOM_REPORT_SCHEME}:`);
   const html = await handler({ url: start });
+  const markup = await html.text();
+  const mapped = markup.match(/__images__\/[a-f0-9-]+/)?.[0];
+  assert.ok(mapped);
+  const sibling = await handler({url:`${ROOM_REPORT_SCHEME}://report/${token}/${mapped}`});
+  assert.equal(sibling.status,200);
+  assert.equal(sibling.headers.get('content-type'),'image/png');
+  assert.ok(calls.some(value=>String(value).endsWith('/shared.png')));
   assert.match(
-    await html.text(),
+    markup,
     new RegExp(`${ROOM_REPORT_SCHEME}://report/${token}/__bundled__/marked.min.js`)
   );
   await handler({ url: `${ROOM_REPORT_SCHEME}://report/${token}/img/a.jpg` });

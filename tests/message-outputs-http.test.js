@@ -21,8 +21,9 @@ test('message and decision output route requires an exact room-local markdown re
     await mkdir(reports, { recursive: true });
     const report = join(reports, 'index.html'),
       image = join(reports, 'gallery.png'),
-      html = '<img src="gallery.png"><img src=\'missing.png\'><script>bad()</script>';
+      html = '<img src="gallery.png"><img src=\'missing.png\'><script>bad()</script>![그림](../peer.png)';
     await writeFile(report, html);
+    await writeFile(join(reports,'..','peer.png'),Buffer.from([137,80,78,71,13,10,26,10]));
     await writeFile(image, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     const { baseUrl } = await runtime.start(),
       room = runtime.store.createRoom('reports', null, root),
@@ -53,6 +54,7 @@ test('message and decision output route requires an exact room-local markdown re
     assert.equal(output.headers.get('content-security-policy'), "default-src 'none'; sandbox");
     const asset = await fetch(baseUrl + path + `&asset=${encodeURIComponent('gallery.png')}`, { headers });
     assert.equal(asset.status, 200);
+    assert.equal((await fetch(baseUrl+path+'&asset='+encodeURIComponent('../peer.png'),{headers})).status,200);
     assert.equal(asset.headers.get('content-type'), 'image/png');
     assert.match(asset.headers.get('content-disposition'), /^inline;/);
     const decision = await fetch(

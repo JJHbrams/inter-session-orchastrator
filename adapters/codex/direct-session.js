@@ -21,7 +21,7 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
     if(!same(binding,session)||binding.handle!==nativeId(binding))return refusal('identity_changed','원래 Codex 대화 ID와 작업 폴더를 확인해 줘.');
     const found=await verify({...binding,nativeId:nativeId(binding)});
     return found?.verified&&found.incarnation===binding.incarnation&&found.handle===binding.handle?
-      {ok:true}:refusal('identity_changed',found?.reason||'원래 Codex 대화를 다시 확인하지 못했어.');
+      {ok:true,nativeAccess:found.capabilities?.nativeAccess,incarnation:found.incarnation}:refusal('identity_changed',found?.reason||'원래 Codex 대화를 다시 확인하지 못했어.');
   }
   function newJob(receipt,prompt) {
     const job={receipt,prompt,turnId:null,commands:new Map(),controller:new AbortController(),nextCheck:0,owner:false};
@@ -47,9 +47,13 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
       if(!command && (p.grantRoot||item?.type!=='fileChange'||!Array.isArray(item.changes)||!item.changes.length))return deny;
       if(Array.isArray(p.availableDecisions)&&!p.availableDecisions.includes('accept'))return deny;
       const input=command?{command:p.command,cwd:p.cwd??receipt.cwd,reason:p.reason??null}:{changes:item.changes};
+      const nativeSessionOption=Array.isArray(p.availableDecisions)&&p.availableDecisions.includes('acceptForSession');
       const allowed=await requestPermission({sessionId:receipt.nativeId,operationId:receipt.operationId,
-        requestId:receipt.requestId,controlId:String(id),toolName:command?'Codex 명령':'Codex 파일 변경',input,signal:job.controller.signal});
-      return {decision:allowed===true && !job.controller.signal.aborted?'accept':'decline'};
+        requestId:receipt.requestId,controlId:String(id),toolName:command?'Codex 명령':'Codex 파일 변경',input,signal:job.controller.signal,
+        ...(receipt.nativeAccess?{nativeAccess:receipt.nativeAccess}:{}),nativeSessionOption});
+      if(job.controller.signal.aborted)return deny;
+      if(nativeSessionOption && allowed?.approved===true && allowed.scope==='native-session')return {decision:'acceptForSession'};
+      return {decision:allowed===true?'accept':'decline'};
     };
     job.rpc=connect({codexHome,cwd:receipt.cwd,onNotification,onRequest});
     return job;
@@ -61,11 +65,21 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
   }
   async function acquire(job) {
     const {nativeId:id,cwd,operationId}=job.receipt;
+    const verified=await verify({provider:'codex',host:'codex/local',profile:'default',nativeId:id,cwd});
+    if(!verified?.verified||verified.handle!==id||codexCwdKey(verified.cwd)!==codexCwdKey(cwd)||
+      (job.receipt.incarnation&&verified.incarnation!==job.receipt.incarnation))throw Error('Codex 대화 ID 또는 작업 폴더를 다시 확인하지 못했어.');
+    const {nativeAccess:ignoredNativeAccess,...receiptWithoutNativeAccess}=job.receipt;
+    job.receipt=verified.capabilities?.nativeAccess ? {...receiptWithoutNativeAccess,nativeAccess:verified.capabilities.nativeAccess,incarnation:verified.incarnation} : {...receiptWithoutNativeAccess,incarnation:verified.incarnation};
     // Resuming may consume native queued input. Do not start another user's queued work.
     const queued=await job.rpc.request('thread/queue/list',{threadId:id,limit:1});
     if(queued.data?.[0] && queued.data[0].clientUserMessageId!==operationId)return;
     try{
-      const resumed=await job.rpc.request('thread/resume',{threadId:id,excludeTurns:true});
+      const access=verified.capabilities?.nativeAccess;
+      const params={threadId:id,excludeTurns:true};
+      if(['untrusted','on-request','on-failure','never'].includes(access?.approvalPolicy))params.approvalPolicy=access.approvalPolicy;
+      if(['auto_review','guardian_subagent'].includes(access?.approvalsReviewer))params.approvalsReviewer=access.approvalsReviewer;
+      if(access?.sandboxMode==='read-only')params.sandbox='read-only';
+      const resumed=await job.rpc.request('thread/resume',params);
       if(resumed.thread?.id!==id||codexCwdKey(resumed.cwd)!==codexCwdKey(cwd))throw Error('Codex 대화의 작업 폴더가 달라졌어.');
       job.owner=true;
     }catch(error){if(!ownsElsewhere(error))throw error;}
@@ -76,6 +90,7 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
       !receipt.operationId||!receipt.leaseToken)return refusal('identity_changed','Codex 요청의 원래 전송 기록을 확인할 수 없어.');
     const found=await findTurn({threadId:receipt.nativeId,clientUserMessageId:receipt.operationId,prompt},{codexHome});
     let job=jobs.get(receipt.operationId);
+    if(job)job.receipt=receipt;
     if(found?.status==='completed'){
       if(job)await dispose(job);
       return {ok:true,stage:'reply',receipt:{...receipt,nativeTurnId:found.turnId},reply:{body:found.body,turnId:receipt.operationId,itemIds:found.itemIds}};
@@ -99,7 +114,7 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
           // After a crash between admission and acknowledgement, recover the native ID from the exact input.
           receipt={...receipt,queuedSubmissionId:head.id};
           job.receipt=receipt;
-          if(!job.owner)await acquire(job);
+          if(!job.owner){await acquire(job);receipt=job.receipt;}
         }
       }catch{await dispose(job);}
     }
@@ -111,13 +126,15 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
     const ready=await preflight(binding,session);
     if(!ready.ok)return ready;
     if(!requestId||typeof prompt!=='string'||!prompt.trim())return refusal('invalid_request','빈 Codex 요청이야.');
-    const prepared={transport:'codex-direct',nativeId:nativeId(binding),cwd:binding.cwd,requestId,operationId:randomUUID(),payloadFingerprint:hash(prompt),leaseToken:randomUUID()};
+    const prepared={transport:'codex-direct',nativeId:nativeId(binding),cwd:binding.cwd,requestId,operationId:randomUUID(),payloadFingerprint:hash(prompt),leaseToken:randomUUID(),incarnation:ready.incarnation,
+      ...(ready.nativeAccess?{nativeAccess:ready.nativeAccess}:{})};
     const job=newJob(prepared,prompt);
     let submitting=false;
     try{
       const read=await job.rpc.request('thread/read',{threadId:prepared.nativeId,includeTurns:false});
       if(read.thread?.id!==prepared.nativeId||codexCwdKey(read.thread.cwd)!==codexCwdKey(prepared.cwd))throw Error('Codex 대화 ID 또는 작업 폴더가 일치하지 않아.');
       await acquire(job);
+      Object.assign(prepared,job.receipt);
       await onPrepared?.(prepared);
       jobs.set(prepared.operationId,job);
       submitting=true;

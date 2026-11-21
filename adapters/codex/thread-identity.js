@@ -3,6 +3,7 @@ import {stat} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {isAbsolute, join, normalize, resolve, win32} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {nativeAccessFromThread} from './native-access.js';
 
 const threadId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const defaultCodexHome = () => resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
@@ -26,16 +27,23 @@ export async function verifyCodexThread(input, {codexHome=defaultCodexHome()}={}
   let db;
   try {
     db = new DatabaseSync(join(codexHome,'state_5.sqlite'), {readOnly:true});
-    const row = db.prepare('SELECT id,cwd,archived FROM threads WHERE id=?').get(id);
+    const columns=new Set(db.prepare('PRAGMA table_info(threads)').all().map(column=>column.name));
+    const selected=['id','cwd','archived'];
+    if(columns.has('approval_mode'))selected.push('approval_mode');
+    if(columns.has('sandbox_policy'))selected.push('sandbox_policy');
+    if(columns.has('rollout_path'))selected.push('rollout_path');
+    const row = db.prepare(`SELECT ${selected.join(',')} FROM threads WHERE id=?`).get(id);
     if (!row || row.id !== id || codexCwdKey(row.cwd) !== cwdKey) {
       return unavailable('identity_changed','Codex에 저장된 대화 ID와 작업 폴더가 일치하지 않아.');
     }
     if (row.archived) return unavailable('thread_archived','보관된 대화야. Codex에서 보관 해제한 뒤 초대해 줘.');
     if (!(await stat(cleanPath(row.cwd))).isDirectory()) return unavailable('cwd_missing','원래 Codex 작업 폴더를 열 수 없어.');
+    const access=nativeAccessFromThread(row,codexHome,id,row.cwd,codexCwdKey);
     const incarnation = createHash('sha256').update(JSON.stringify([resolve(codexHome),id,cwdKey])).digest('hex');
     return {provider:'codex',host:input.host || 'codex/local',profile:'default',nativeId:id,
       cwd:input.cwd,handle:id,incarnation:'codex-direct:'+incarnation,ownership:'borrowed',mode:'resume',
-      verified:true,capabilities:{transport:'codex-direct',followup:true,automaticInput:true,steer:false,mcpPull:false,rawInspect:false}};
+      verified:true,capabilities:{transport:'codex-direct',followup:true,automaticInput:true,steer:false,mcpPull:false,rawInspect:false,
+        ...(access?{nativeAccess:access}:{})}};
   } catch (error) {
     return unavailable('native_metadata_unavailable',error.code==='ENOENT'?'원래 Codex 작업 폴더를 열 수 없어.':'로컬 Codex 대화 기록을 확인할 수 없어.');
   } finally { db?.close(); }

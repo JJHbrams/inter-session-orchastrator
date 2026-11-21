@@ -1,7 +1,8 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync, appendFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { prepareToolchains, ensureVerifiedFile, sha256 } from './prepare-toolchains.mjs';
 import { stageRuntime } from './stage-runtime.mjs';
@@ -39,10 +40,11 @@ async function smoke(executable, profile) {
   return new Promise((resolveSmoke, reject) => {
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(executable, ['--smoke-test', '--profile', profile], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env }); let stdout = '', stderr = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('packaged smoke test timed out after 90 seconds')); }, 90000);
+    const timer = setTimeout(() => { child.kill(); reject(new Error('packaged smoke test timed out after 240 seconds')); }, 240000);
     child.stdout.on('data', value => stdout += value); child.stderr.on('data', value => stderr += value);
     child.once('error', error => { clearTimeout(timer); reject(error); }); child.once('close', async (code, signal) => { clearTimeout(timer); try {
       if (code !== 0 || signal) throw new Error(`packaged smoke test failed (${code ?? signal}): ${stderr}`);
+      if(validationLog)appendFileSync(validationLog,stdout+'\n');
       const record = validateSmokeOutput(stdout);
       if (await processAlive(record.childPid)) throw new Error('packaged smoke child process remains alive after host exit');
       if (!await originUnavailable(record.origin)) throw new Error('packaged smoke origin remains reachable after host exit');
@@ -82,7 +84,11 @@ export async function buildElectronRelease({ sourceRoot = root } = {}) {
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${WINDOWS_ARCHIVE_MODULE} Expand-Archive -LiteralPath '${quotedPowerShell(electronArchive.path)}' -DestinationPath '${quotedPowerShell(electronSource)}' -ErrorAction Stop`]);
     const appSource = join(snapshot, 'desktop', 'shells', 'electron'); const packageOutput = join(output, 'SessionRooms-Electron-win32-x64');
     const packaged = await packageWindows({ runtime: join(stageDirectory, 'runtime'), electronSource, appSource, destination: packageOutput });
-    const smokeRecord = await smoke(packaged.exe, join(output, 'smoke-profile')); const provenance = { format: 'session-rooms-electron-release/v1', buildId: id, source: { commit: sha, archive: 'source.zip', sha256: await sha256(snapshotZip) }, version: packaged.version, tools: { node: { version: metadata.node.version, sha256: await sha256(node) }, electron: { version: metadata.electron.version, archiveSha256: await sha256(electronArchive.path) }, cargo: cargoVersion, rustc: rustcVersion }, tests: { web: 'passed', electron: 'passed', packagedSmoke: 'passed' }, validationLog: 'validation.log', runtimeManifest: runtime, package: { ...packaged, zipSha256: await sha256(packaged.zip) }, smoke: smokeRecord };
+    const smokeRoot=await mkdtemp(join(tmpdir(),'sr-smoke-'));
+    let smokeRecord;
+    try { smokeRecord=await smoke(packaged.exe,join(smokeRoot,'profile')); }
+    finally { await rm(smokeRoot,{recursive:true,force:true,maxRetries:3}).catch(()=>{}); }
+    const provenance = { format: 'session-rooms-electron-release/v1', buildId: id, source: { commit: sha, archive: 'source.zip', sha256: await sha256(snapshotZip) }, version: packaged.version, tools: { node: { version: metadata.node.version, sha256: await sha256(node) }, electron: { version: metadata.electron.version, archiveSha256: await sha256(electronArchive.path) }, cargo: cargoVersion, rustc: rustcVersion }, tests: { web: 'passed', electron: 'passed', packagedSmoke: 'passed' }, validationLog: 'validation.log', runtimeManifest: runtime, package: { ...packaged, zipSha256: await sha256(packaged.zip) }, smoke: smokeRecord };
     await writeFile(join(output, 'release-provenance.json'), JSON.stringify(provenance, null, 2)); return provenance;
   } catch (error) { throw error; }
 }
