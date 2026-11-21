@@ -124,33 +124,43 @@ export async function verifyClaudeTranscript(input, configDirectory) {
   const projects = join(configDirectory, 'projects');
   let directories;
   try { directories = await readdir(projects, {withFileTypes:true}); } catch { return false; }
-  let found = 0;
+  const prompt=typeof input?.initialPrompt==='string'?input.initialPrompt:null;
+  let found=0,promptMatches=0;
   for (const directory of directories) {
     if (!directory.isDirectory()) continue;
     const path = join(projects, directory.name, input.nativeId + '.jsonl');
-    let file;
     try {
       const info = await stat(path);
       if (!info.isFile()) continue;
-      file = await open(path, 'r');
-      const buffer = Buffer.alloc(Math.min(info.size, 2_000_000));
-      const read = await file.read(buffer, 0, buffer.length, 0);
-      const lines = buffer.subarray(0,read.bytesRead).toString('utf8').split('\n');
-      if (info.size > buffer.length) lines.pop();
-      let verified = false;
-      for (const line of lines) {
-        let row; try { row = JSON.parse(line); } catch { continue; }
-        const id = row.sessionId || row.session_id;
-        if (id === input.nativeId && typeof row.cwd === 'string' && normalize(row.cwd) === normalize(input.cwd)) {
-          verified = true; break;
-        }
+      if(prompt===null){
+        const file=await open(path,'r');
+        try{
+          const buffer=Buffer.alloc(Math.min(info.size,2_000_000)),read=await file.read(buffer,0,buffer.length,0),lines=buffer.subarray(0,read.bytesRead).toString('utf8').split('\n');
+          if(info.size>buffer.length)lines.pop();
+          if(lines.some(line=>{try{const row=JSON.parse(line),id=row.sessionId||row.session_id;return id===input.nativeId&&typeof row.cwd==='string'&&normalize(row.cwd)===normalize(input.cwd)}catch{return false}}))found++;
+        }finally{await file.close();}
+        continue;
       }
-      if (verified) found++;
+      let verified=false,firstHuman=null,bytes=0,overLimit=false;
+      const stream=createReadStream(path,{encoding:'utf8'}),reader=createInterface({input:stream,crlfDelay:Infinity});
+      try{
+        for await(const line of reader){
+          bytes+=Buffer.byteLength(line)+1;
+          if(bytes>2_000_000){overLimit=true;break;}
+          try{
+            const row=JSON.parse(line),id=row.sessionId||row.session_id,same=id===input.nativeId&&typeof row.cwd==='string'&&normalize(row.cwd)===normalize(input.cwd);
+            verified||=same;
+            if(same&&firstHuman===null&&transcriptRole(row)==='user'&&!transparentUser(row)&&row?.isSidechain!==true)firstHuman=transcriptText(row);
+            if(verified&&firstHuman!==null)break;
+          }catch{}
+        }
+      }finally{reader.close();stream.destroy();}
+      if(verified){found++;if(!overLimit&&firstHuman===prompt)promptMatches++;}
     } catch (error) {
       if (error.code !== 'ENOENT') return false;
-    } finally { await file?.close(); }
+    }
   }
-  return found === 1;
+  return found===1&&(prompt===null||promptMatches===1);
 }
 
 /** Native Claude metadata only; never reads peer .key files or calls an Orca service. */

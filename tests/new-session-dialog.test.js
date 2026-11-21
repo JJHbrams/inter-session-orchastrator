@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {showNewSessionDialog} from '../apps/desktop/new-session-dialog.js';
+import {showNewSessionDialog,DEFAULT_INITIAL_PROMPT} from '../apps/desktop/new-session-dialog.js';
 test('a separate native session from a pending Orca record requires its own explicit submission',async()=>{
  const dom=fixture(),calls=[],original={id:'legacy',provider:'claude',cwd:'C:/work',requestKey:'original',operationId:'1234567890123-'+'a'.repeat(32),status:'pending',toolApproval:'decline'};
  const dialog=showNewSessionDialog({document:dom.window.document,room:{id:'r'},creation:original,autoPoll:false,
@@ -25,3 +25,21 @@ test('new session empty cancellation skips required fields and IME composition c
 });
 test('failed new session request preserves editable directory and reports the error',async()=>{const dom=fixture();const d=showNewSessionDialog({document:dom.window.document,room:{id:'r',cwd:'C:/input'},request:async()=>{throw Error('directory rejected')},autoPoll:false,makeRequestKey:()=> 'key'});await d.querySelector('form').onsubmit(new dom.window.Event('submit',{cancelable:true}));assert.equal(d.querySelector('[name=cwd]').value,'C:/input');assert.equal(d.querySelector('[name=cwd]').disabled,false);assert.match(d.textContent,/directory rejected/);d.close();dom.window.close();});
 test('new Claude and Codex sessions send their room approval choice',async()=>{const dom=fixture(),calls=[];const d=showNewSessionDialog({document:dom.window.document,room:{id:'r',cwd:'C:/work'},request:async(_path,options)=>{calls.push(JSON.parse(options.body));return {id:'x',status:'pending'}},autoPoll:false,makeRequestKey:()=> 'key'}),f=d.querySelector('form'),provider=f.querySelector('[name=provider]'),approval=f.querySelector('[name=toolApproval]');provider.value='codex';provider.onchange();approval.value='decline';await f.onsubmit(new dom.window.Event('submit',{cancelable:true}));assert.equal(calls[0].toolApproval,'decline');d.close();const second=showNewSessionDialog({document:dom.window.document,room:{id:'r',cwd:'C:/work'},request:async(_path,options)=>{calls.push(JSON.parse(options.body));return {id:'y',status:'pending'}},autoPoll:false,makeRequestKey:()=> 'key2'}),form=second.querySelector('form'),secondProvider=form.querySelector('[name=provider]'),secondApproval=form.querySelector('[name=toolApproval]');secondProvider.value='claude';secondProvider.onchange();secondApproval.value='decline';await form.onsubmit(new dom.window.Event('submit',{cancelable:true}));assert.equal(calls[1].toolApproval,'decline');second.close();dom.window.close();});
+test('new session starts an untouched form with the editable default first prompt',async()=>{
+ const dom=fixture(),calls=[];const d=showNewSessionDialog({document:dom.window.document,room:{id:'r',cwd:'C:/work'},request:async(_path,options)=>{calls.push(JSON.parse(options.body));return {id:'x',status:'pending'}},autoPoll:false,makeRequestKey:()=> 'key'}),f=d.querySelector('form'),prompt=f.querySelector('[name=initialPrompt]');
+ assert.equal(prompt.value,DEFAULT_INITIAL_PROMPT);assert.equal(prompt.placeholder,DEFAULT_INITIAL_PROMPT);
+ await f.onsubmit(new dom.window.Event('submit',{cancelable:true}));assert.equal(calls[0].initialPrompt,DEFAULT_INITIAL_PROMPT);
+ d.close();dom.window.close();
+});
+test('new session sends a custom multiline first prompt exactly as entered',async()=>{
+ const dom=fixture(),calls=[];const d=showNewSessionDialog({document:dom.window.document,room:{id:'r',cwd:'C:/work'},request:async(_path,options)=>{calls.push(JSON.parse(options.body));return {id:'x',status:'pending'}},autoPoll:false,makeRequestKey:()=> 'key'}),f=d.querySelector('form'),prompt=f.querySelector('[name=initialPrompt]');
+ assert.match(d.textContent,/첫 프롬프트 \/ 역할/);assert.equal(prompt.tagName,'TEXTAREA');
+ prompt.value='  Act as reviewer.\n\n  Do not summarize.  ';
+ await f.onsubmit(new dom.window.Event('submit',{cancelable:true}));assert.equal(calls[0].initialPrompt,prompt.value);
+ d.close();dom.window.close();
+});
+test('clearing the first prompt keeps the default participant initialization',async()=>{
+ const dom=fixture(),calls=[];const d=showNewSessionDialog({document:dom.window.document,room:{id:'r',cwd:'C:/work'},request:async(_path,options)=>{calls.push(JSON.parse(options.body));return {id:'x',status:'pending'}},autoPoll:false,makeRequestKey:()=> 'key'}),f=d.querySelector('form'),prompt=f.querySelector('[name=initialPrompt]');
+ prompt.value='  \n\t';await f.onsubmit(new dom.window.Event('submit',{cancelable:true}));assert.equal(calls[0].initialPrompt,DEFAULT_INITIAL_PROMPT);
+ d.close();dom.window.close();
+});

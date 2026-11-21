@@ -2,14 +2,23 @@ import {spawn as nodeSpawn} from 'node:child_process';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {verifyClaudeTranscript} from './direct-session.js';
 
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isClaudeCreate=id=>typeof id==='string'&&uuid.test(id);
-const prompt='Initialize this Session Rooms conversation. Do not use tools; reply with a brief readiness confirmation.';
+const readinessPrompt='Initialize this Session Rooms conversation. Do not use tools; reply with a brief readiness confirmation.';
+const suppliedPrompt=input=>typeof input.initialPrompt==='string'&&input.initialPrompt.trim()!==''?input.initialPrompt:null;
+
+// A UUID and a transcript file alone do not prove that this particular create request.
+// The shared verifier requires one strict native identity and its first human text.
+export const verifyClaudeInitialPrompt=({nativeId,cwd,prompt,configDirectory})=>
+  verifyClaudeTranscript({nativeId,cwd,initialPrompt:prompt},configDirectory);
 
 export function createClaudeSessionLauncher({
   command=process.env.CLAUDE_SESSION_COMMAND||(process.platform==='win32'?join(homedir(),'.local','bin','claude.exe'):'claude'),
-  spawnProcess=nodeSpawn, verify=async()=>null, startupTimeoutMs=120000
+  configDirectory=process.env.CLAUDE_CONFIG_DIR||join(homedir(),'.claude'),
+  spawnProcess=nodeSpawn, verify=async()=>null,
+  verifyInitialPrompt=verifyClaudeInitialPrompt, startupTimeoutMs=120000
 }={}) {
   const running=new Map();
   const observe=async input=>{
@@ -17,7 +26,10 @@ export function createClaudeSessionLauncher({
     const binding=await verify({provider:'claude',nativeId:input.operationId,cwd:input.cwd,host:'claude/local',profile:'default'});
     if(!binding?.verified||binding.provider!=='claude'||binding.nativeId!==input.operationId||
        binding.handle!==input.operationId||binding.cwd!==input.cwd||binding.host!=='claude/local'||
-       binding.mode!=='resume'||binding.capabilities?.transport!=='claude-direct')return null;
+       binding.mode!=='resume'||binding.capabilities?.transport!=='claude-direct'||
+       binding.capabilities?.automaticInput!==true||binding.capabilities?.followup!==true)return null;
+    const prompt=suppliedPrompt(input);
+    if(prompt!==null&&!await verifyInitialPrompt({nativeId:input.operationId,cwd:input.cwd,prompt,configDirectory}))return null;
     return {...binding,ownership:'owned'};
   };
   async function launch(input){
@@ -28,9 +40,19 @@ export function createClaudeSessionLauncher({
       input.onCreated?.(nativeId);
       let child, timer;
       try {
-        const args=['--print',prompt,'--session-id',nativeId,'--tools',''];
+        const prompt=suppliedPrompt(input),args=['--print','--session-id',nativeId];
+        // Empty creation keeps the old, tool-free readiness turn.  A supplied first
+        // user turn starts under Claude's native policy; only the room's explicit
+        // decline rejects new approval requests without disabling allowed tools.
+        // Do not synthesize approvals here.
+        if(prompt===null)args.push('--tools','');
         if(input.model)args.push('--model',input.model);
         if(input.effort)args.push('--effort',input.effort);
+        if(prompt!==null&&input.toolApproval==='decline')args.push('--permission-mode','dontAsk');
+        // The positional prompt follows every option behind the CLI's supported
+        // end-of-options delimiter so user text such as "--help" is never parsed
+        // as a Claude flag.
+        args.push('--',prompt??readinessPrompt);
         child=spawnProcess(command,args,{cwd:input.cwd,windowsHide:true,shell:false,stdio:['ignore','ignore','ignore']});
         const exit=new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',(code,signal)=>resolve({code,signal}));});
         timer=setTimeout(()=>{try{child.kill()}catch{}},startupTimeoutMs);

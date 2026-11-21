@@ -24,8 +24,10 @@ test('native history correlates the exact sole input and final answer even if a 
   insertTurn('one','op','question','final_answer');
   insertTurn('two','other','question','final_answer');
   insertTurn('three','comment','unrelated','commentary');
-  const read=(clientUserMessageId,prompt)=>findCodexTurn({threadId:'chat',clientUserMessageId,prompt},{codexHome:home});
+  const read=(clientUserMessageId,prompt,firstOnly=false)=>findCodexTurn({threadId:'chat',clientUserMessageId,prompt,firstOnly},{codexHome:home});
   assert.deepEqual(read('op','question'),{status:'completed',turnId:'one',body:'reply one',itemIds:['uone','aone']});
+  assert.deepEqual(read('op','question',true),{status:'completed',turnId:'one',body:'reply one',itemIds:['uone','aone']});
+  assert.deepEqual(read('other','question',true),{status:'unknown'});
   assert.deepEqual(read('op','edited'),{status:'unknown'});
   assert.deepEqual(read('comment','unrelated'),{status:'unknown'});
   db.prepare("UPDATE thread_turns SET status='interrupted' WHERE turn_id='one'").run();
@@ -52,6 +54,72 @@ test('creating and reconciling a native session reuses the saved handle without 
   assert.equal((await launcher.reconcile({...input,handle:id})).nativeId,id);
   assert.equal((await launcher.reconcile({...input,handle:null})).status,'pending');
   assert.deepEqual(calls,['thread/start','saved','thread/name/set','close']);
+});
+
+test('a non-blank initial prompt is the exact first native user turn before ready',async()=>{
+  const id=randomUUID(),cwd=process.cwd(),calls=[];
+  const connect=options=>({async request(method,params){
+    calls.push({method,params});
+    if(method==='thread/start')return {thread:{id,cwd}};
+    if(method==='thread/name/set')return {};
+    assert.equal(method,'turn/start');
+    assert.deepEqual(params,{threadId:id,clientUserMessageId:'cf7ffdf4-9be8-4a95-a21d-22fe5fc46613',
+      input:[{type:'text',text:'Observe quietly; do not reply yet.'}]});
+    assert.deepEqual(await options.onRequest('item/commandExecution/requestApproval'),{decision:'decline'});
+    await assert.rejects(()=>options.onRequest('item/unknown/requestApproval'),/Unsupported Codex request/);
+    return {turn:{id:'first-turn'}};
+  },async close(){calls.push({method:'close'});}});
+  const launcher=createCodexSessionLauncher({connect,verify:async input=>({...input,handle:input.nativeId,verified:true}),
+    findTurn:input=>{assert.equal(input.prompt,'Observe quietly; do not reply yet.');return {status:'completed',turnId:'first-turn'};}});
+  const result=await launcher.launch({provider:'codex',cwd,operationId:'codex-direct:cf7ffdf4-9be8-4a95-a21d-22fe5fc46613',
+    initialPrompt:'Observe quietly; do not reply yet.',toolApproval:'decline'});
+  assert.equal(result.status,'ready');
+  assert.deepEqual(calls.map(call=>call.method),['thread/start','thread/name/set','turn/start','close']);
+});
+
+test('blank initial prompts retain empty-thread compatibility and inherit native permissions',async()=>{
+  const id=randomUUID(),cwd=process.cwd(),calls=[];
+  const connect=()=>({async request(method,params){
+    calls.push({method,params});
+    if(method==='thread/start')return {thread:{id,cwd}};
+    assert.equal(method,'thread/name/set');return {};
+  },async close(){calls.push({method:'close'});}});
+  const launcher=createCodexSessionLauncher({connect,verify:async input=>({...input,handle:input.nativeId,verified:true})});
+  const result=await launcher.launch({provider:'codex',cwd,operationId:'codex-direct:0a88efdc-6818-4982-b3ca-092e8039d9a0',initialPrompt:'   ',toolApproval:'inherit'});
+  assert.equal(result.status,'ready');
+  assert.deepEqual(calls.map(call=>call.method),['thread/start','thread/name/set','close']);
+});
+
+test('a fresh launcher never makes a named empty, unrelated, or failed initial turn ready',async()=>{
+  const id=randomUUID(),cwd=process.cwd(),operationId='codex-direct:15f86ea2-cd80-4b7e-85ba-42beac70d351';let observed={status:'unknown'};
+  const launcher=createCodexSessionLauncher({verify:async input=>({...input,handle:input.nativeId,verified:true}),
+    findTurn:input=>{assert.deepEqual(input,{threadId:id,clientUserMessageId:'15f86ea2-cd80-4b7e-85ba-42beac70d351',prompt:'be first',firstOnly:true});return observed;}});
+  const input={provider:'codex',cwd,handle:id,operationId,initialPrompt:'be first'};
+  assert.equal(await launcher.observe(input),null);
+  assert.equal((await launcher.reconcile(input)).status,'pending');
+  observed={status:'failed',turnId:'bad'};
+  assert.equal(await launcher.observe(input),null);
+  assert.equal((await launcher.reconcile(input)).status,'failed');
+  observed={status:'completed',turnId:'first'};
+  assert.equal((await launcher.observe(input)).nativeId,id);
+  assert.equal((await launcher.reconcile(input)).status,'ready');
+});
+
+test('concurrent retries share the one created thread and first native prompt',async()=>{
+  const id=randomUUID(),cwd=process.cwd(),calls=[];let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const connect=()=>({async request(method,params){
+    calls.push(method);
+    if(method==='thread/start')return {thread:{id,cwd}};
+    if(method==='thread/name/set')return {};
+    await gate;assert.equal(method,'turn/start');assert.equal(params.input[0].text,'first');return {turn:{id:'turn'}};
+  },async close(){calls.push('close');}});
+  const launcher=createCodexSessionLauncher({connect,verify:async input=>({...input,handle:input.nativeId,verified:true}),findTurn:()=>({status:'completed',turnId:'turn'})});
+  const input={provider:'codex',cwd,operationId:'codex-direct:a25ebc55-7d95-4614-9b12-1023d6823e62',initialPrompt:'first'};
+  const first=launcher.launch(input),second=launcher.launch(input);await new Promise(resolve=>setImmediate(resolve));release();
+  const [a,b]=await Promise.all([first,second]);
+  assert.equal(a.status,'ready');assert.equal(b.status,'ready');
+  assert.deepEqual(calls,['thread/start','thread/name/set','turn/start','close']);
 });
 
 test('verified Codex identity exposes only its own sanitized native access metadata',async t=>{
