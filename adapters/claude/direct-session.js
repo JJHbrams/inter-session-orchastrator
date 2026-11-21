@@ -523,12 +523,13 @@ export function createClaudeSessionAdapter({
         try { await leases.update(held,{phase:'unknown'}); } catch {}
       } finally { abortPermissions(); closeInput(); jobs.delete(operationId); finishResolve(); }
     };
-    const permissionResponse = (requestId, allowed, input, message='Permission denied by host.') => ({
-      type:'control_response',
-      response:{subtype:'success',request_id:requestId,response:allowed
-        ? {behavior:'allow',updatedInput:input}
-        : {behavior:'deny',message}}
-    });
+    const permissionResponse = (requestId, allowed, input, message='Permission denied by host.') => {
+      const response=allowed ? {behavior:'allow',updatedInput:input} : {behavior:'deny',message};
+      if (allowed?.scope==='native-rule' && Array.isArray(allowed.updatedPermissions)) {
+        response.updatedPermissions=allowed.updatedPermissions;
+      }
+      return {type:'control_response',response:{subtype:'success',request_id:requestId,response}};
+    };
     const permissionDenial = value => value && typeof value === 'object' && value.approved === false &&
       typeof value.message === 'string' && value.message.trim()
       ? value.message : 'Permission denied by host.';
@@ -552,8 +553,9 @@ export function createClaudeSessionAdapter({
       }
       Promise.resolve().then(()=>requestPermission?.({
         sessionId:nativeId(binding),operationId,requestId,controlId,
-        toolName:request.tool_name,input:request.input,signal:controller.signal
-      })).then(value=>respond(value === true,permissionDenial(value)),()=>respond(false,'Permission request failed or was unavailable.'));
+        provider:'claude',toolName:request.tool_name,input:request.input,
+        permissionSuggestions:request.permission_suggestions,signal:controller.signal
+      })).then(value=>respond(value === true || value?.approved === true ? value : false,permissionDenial(value)),()=>respond(false,'Permission request failed or was unavailable.'));
     };
     const consume = line => {
       if (!line.trim()) return;

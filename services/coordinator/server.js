@@ -19,6 +19,7 @@ import {participantInstructions} from '../../packages/contracts/participant-inst
 import { discover, readOutput, createOrcaParticipantAdapter } from '../../adapters/orca/index.js';
 import { createOrcaNativeChatAdapter } from '../../adapters/orca/native-chat.js';
 import { createClaudeSessionAdapter } from '../../adapters/claude/direct-session.js';
+import {createClaudeSessionLauncher,isClaudeCreate} from '../../adapters/claude/session-create.js';
 import {createCodexSessionAdapter} from '../../adapters/codex/direct-session.js';
 import {codexCwdKey} from '../../adapters/codex/thread-identity.js';
 import { createChairRunner } from '../../adapters/chair/index.js';
@@ -271,8 +272,10 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
      metadataObserver=new ParticipantMetadataObserver(store,{adapter:options.metadataAdapter||nativeChatAdapter,track});
      officeObserver=options.officeObserver||new OfficeObserver({officeRoots:options.officeRoots,clock:options.officeClock});
      const codexLauncher=options.codexSessionLauncher||createCodexSessionLauncher();
+     const claudeLauncher=options.claudeSessionLauncher||createClaudeSessionLauncher({verify:input=>directAdapter.verify(input)});
      const observeCreated=async input=>{
        if(isCodexCreate(input.operationId))return codexLauncher.observe(input);
+       if(input.provider==='claude'&&isClaudeCreate(input.operationId))return claudeLauncher.observe(input);
        const {provider,cwd,handle}=input;
        if(!handle)return null;
        const found=await nativeChatAdapter.discover({provider,cwd,handle,timeoutMs:750});
@@ -280,9 +283,9 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
        return exact.length===1?exact[0]:null;
      };
      const orcaLauncher=createOrcaSessionCreateAdapter({observe:observeCreated});
-     const creationRoute=input=>isCodexCreate(input.operationId)?codexLauncher:orcaLauncher;
+     const creationRoute=input=>isCodexCreate(input.operationId)?codexLauncher:(input.provider==='claude'&&isClaudeCreate(input.operationId)?claudeLauncher:orcaLauncher);
      const launcher=options.sessionLauncher||{
-       createOperationId:provider=>(provider==='codex'?codexLauncher:orcaLauncher).createOperationId(),
+       createOperationId:provider=>(provider==='codex'?codexLauncher:provider==='claude'?claudeLauncher:orcaLauncher).createOperationId(),
        launch:input=>creationRoute(input).launch(input),
        reconcile:input=>creationRoute(input).reconcile(input)
      };

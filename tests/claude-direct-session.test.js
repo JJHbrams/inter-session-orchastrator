@@ -89,11 +89,20 @@ test('direct resume brokers host permission decisions and echoes only the origin
  await until(()=>approvals.length===1);
  assert.deepEqual(approvals[0],{
   sessionId:h.id,operationId:approvals[0].operationId,requestId:h.requestId,controlId,
-  toolName:'Bash',input:originalInput,signal:approvals[0].signal
+  provider:'claude',toolName:'Bash',input:originalInput,permissionSuggestions:undefined,signal:approvals[0].signal
  });
  const lines=await until(()=>h.children[0].input.trim().split('\n').length===2&&h.children[0].input.trim().split('\n'));
  assert.deepEqual(h.calls[0].args.slice(-4),['--permission-prompts','host','--permission-prompt-tool','stdio']);
  assert.deepEqual(JSON.parse(lines[1]),{type:'control_response',response:{subtype:'success',request_id:controlId,response:{behavior:'allow',updatedInput:originalInput}}});
+ h.children[0].finish();
+});
+test('direct resume echoes only an exact provider-suggested native permission rule after protected approval',async()=>{
+ const config=await root(),suggestion={type:'addRules',behavior:'allow',destination:'localSettings',rules:[{toolName:'Bash',ruleContent:'git status --short'}]},h=harness(config,{requestPermission:async request=>({approved:true,scope:'native-rule',updatedPermissions:[request.permissionSuggestions[0]]})}),binding=await h.adapter.verify(h.input);
+ await h.adapter.send(binding,h.input,'original request body',h.requestId);
+ const controlId=randomUUID(),input={command:'git status --short'};
+ h.children[0].stdout.write(JSON.stringify({type:'control_request',request_id:controlId,request:{subtype:'can_use_tool',tool_name:'Bash',input,permission_suggestions:[suggestion]}})+'\n');
+ const lines=await until(()=>h.children[0].input.trim().split('\n').length===2&&h.children[0].input.trim().split('\n'));
+ assert.deepEqual(JSON.parse(lines[1]),{type:'control_response',response:{subtype:'success',request_id:controlId,response:{behavior:'allow',updatedInput:input,updatedPermissions:[suggestion]}}});
  h.children[0].finish();
 });
 test('direct resume fails closed for denied permissions and aborts a pending broker on close',async()=>{

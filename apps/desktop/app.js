@@ -622,7 +622,7 @@ async function invite(candidate){
  connectionMode.append(text('span','연결 방식'),text('strong',directClaude()?'Claude 직접 resume':codexDirect()?'Codex 직접 초대':nativeChat?'Orca Chat 직접 연결':'Orca 터미널 연결'),text('p',connectionDescription));f.append(connectionMode);
  let exactBinding=!nativeChat&&candidate?.handle&&candidate?.incarnation?candidate:null,selectedBinding=exactBinding;
  const autoRow=checkboxRow(' 이 세션에 자동 입력 전달 허용',!exactBinding&&!nativeChat&&!codexDirect());autoRow.input.checked=candidate?.preselectAutomatic===true;
- const approvalLabel=text('label','도구 승인 정책'),toolApproval=document.createElement('select');toolApproval.name='toolApproval';for(const [value,label] of [['inherit','기존 세션 권한 따르기'],['decline','Session Rooms 추가 승인 거부']]){const option=text('option',label);option.value=value;option.selected=(candidate?.toolApproval||'inherit')===value;toolApproval.append(option);}approvalLabel.append(toolApproval,text('small','원래 세션에서 허용한 도구를 계속 써요. 추가 승인은 요청을 처리하는 앱에 표시돼요.'));
+ const approvalLabel=text('label','도구 승인 정책'),toolApproval=document.createElement('select');toolApproval.name='toolApproval';for(const [value,label] of [['inherit','기존 권한 적용 · 필요할 때 묻기'],['decline','기존 권한 적용 · 추가 요청 거부']]){const option=text('option',label);option.value=value;option.selected=(candidate?.toolApproval||'inherit')===value;toolApproval.append(option);}approvalLabel.append(toolApproval,text('small','이미 허용된 도구는 바로 실행해요. Claude나 Codex가 추가 승인을 요구할 때만 이 방에 표시해요.'));
 
  let policyTouched=false;
  const roomMemberPolicy=()=>(current.members||[]).find(m=>m.provider===provider.value&&m.native_id===native.value&&String(m.cwd||'').replaceAll('\\','/').toLowerCase()===cwd.value.replaceAll('\\','/').toLowerCase())?.tool_approval;

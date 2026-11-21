@@ -78,6 +78,10 @@ test('operator may remember one exact command within its verified operation only
   }
   broker.close();
 });
+test('Windows PowerShell gets the same bounded repeated-command fallback without a native rule',async()=>{
+ const broker=new ParticipantPermissions(()=>owner),waiting=broker.request({...request,toolName:'PowerShell',input:{command:'Get-ChildItem'},operationId:'op',requestId:'r'}),[card]=broker.forRoom('room');
+ assert.match(card.repeatLabel,/명령/);assert.equal(card.nativeRuleOption,undefined);assert.equal(broker.decide('room',card.id,true,'same-command'),true);assert.equal(await waiting,true);broker.close();
+});
 test('provider-advertised session approval requires an explicit protected decision', async () => {
   let current=owner;
   const broker=new ParticipantPermissions(()=>current);
@@ -93,4 +97,25 @@ test('provider-advertised session approval requires an explicit protected decisi
   assert.equal(broker.decide('room',next.id,true),false);
   assert.equal((await basic).reasonCode,'permission_policy_declined');
   broker.close();
+});
+test('Claude native rule is available only for the exact provider suggestion and is returned unchanged',async()=>{
+ const broker=new ParticipantPermissions(()=>owner);
+ const update={type:'addRules',behavior:'allow',destination:'localSettings',rules:[{toolName:'Bash',ruleContent:'git status --short'}]};
+ const exact={...request,input:{command:'git status --short'}};
+ const waiting=broker.request({...exact,provider:'claude',operationId:'op',requestId:'r',permissionSuggestions:[update]});
+ const [card]=broker.forRoom('room');
+ assert.deepEqual(card.nativeRuleOption,{toolName:'Bash',ruleContent:'git status --short',destination:'.claude/settings.local.json',label:'Bash(git status --short) · .claude/settings.local.json'});
+ assert.equal(broker.decide('room',card.id,true,'native-rule'),true);
+ assert.deepEqual(await waiting,{approved:true,scope:'native-rule',updatedPermissions:[update]});
+ const broad=broker.request({...exact,provider:'claude',operationId:'op2',requestId:'r2',permissionSuggestions:[{...update,rules:[{toolName:'Bash',ruleContent:'git *'}]}]});
+ const [plain]=broker.forRoom('room');assert.equal(plain.nativeRuleOption,undefined);broker.decide('room',plain.id,false);await broad;broker.close();
+});
+test('Claude project-wide, wildcard, and shell-dialect suggestions stay one-time only',async()=>{
+ const broker=new ParticipantPermissions(()=>owner),base={...request,provider:'claude',operationId:'op',requestId:'r',input:{command:'git status --short'}};
+ for (const [index,{command,update}] of [
+  {command:'git status --short',update:{type:'addRules',behavior:'allow',destination:'projectSettings',rules:[{toolName:'Bash',ruleContent:'git status --short'}]}},
+  {command:'git *',update:{type:'addRules',behavior:'allow',destination:'session',rules:[{toolName:'Bash',ruleContent:'git *'}]}},
+  {command:'git status; whoami',update:{type:'addRules',behavior:'allow',destination:'session',rules:[{toolName:'Bash',ruleContent:'git status; whoami'}]}}
+ ].entries()) { const waiting=broker.request({...base,operationId:base.operationId+index,input:{command},permissionSuggestions:[update]}),[card]=broker.forRoom('room');assert.equal(card.nativeRuleOption,undefined);broker.decide('room',card.id,false);await waiting; }
+ broker.close();
 });

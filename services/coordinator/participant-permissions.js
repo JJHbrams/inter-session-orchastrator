@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {repeatedApproval} from './repeated-approval.js';
+import {nativePermissionSuggestion,repeatedApproval} from './repeated-approval.js';
 
 const messages = {
   permission_request_invalid:'도구 승인 요청을 확인하지 못해 실행하지 않았어.',
@@ -34,11 +34,12 @@ export class ParticipantPermissions {
     if (!owner) return deny('permission_owner_unavailable');
     if (owner.tool_approval === 'decline') return deny('permission_policy_declined');
     const nativeSession = request.provider === 'codex' && request.nativeSessionOption === true;
+    const nativeRule = nativePermissionSuggestion(request);
     const repeat = nativeSession ? null : repeatedApproval(request, owner);
     if (repeat && this.remembered.has(repeat.key)) return true;
     const id = randomUUID();
     const expiresAt = Date.now() + this.timeoutMs;
-    const prompt = {id, sessionId:owner.sessionId, cwd:owner.cwd, toolName, input, expiresAt:new Date(expiresAt).toISOString(), ...(nativeSession && {nativeSessionOption:true}), ...(repeat && {repeatLabel:repeat.label})};
+    const prompt = {id, sessionId:owner.sessionId, cwd:owner.cwd, toolName, input, expiresAt:new Date(expiresAt).toISOString(), ...(nativeSession && {nativeSessionOption:true}), ...(nativeRule && {nativeRuleOption:{toolName:nativeRule.toolName,ruleContent:nativeRule.ruleContent,destination:nativeRule.destination,label:nativeRule.label}}), ...(repeat && {repeatLabel:repeat.label})};
     return new Promise(resolve => {
       const finish = allow => {
         if (!this.pending.delete(id)) return;
@@ -61,9 +62,10 @@ export class ParticipantPermissions {
   decide(roomId, id, allow, scope='once') {
     const pending = this.pending.get(id);
     if (!pending || pending.roomId !== roomId || typeof allow !== 'boolean') return false;
-    if (!['once','same-command','native-session'].includes(scope)) return false;
+    if (!['once','same-command','native-session','native-rule'].includes(scope)) return false;
     if (scope==='same-command' && (!allow || !pending.repeat)) return false;
     if (scope==='native-session' && (!allow || !pending.prompt.nativeSessionOption)) return false;
+    if (scope==='native-rule' && (!allow || !pending.prompt.nativeRuleOption)) return false;
     if (Date.now() >= pending.expiresAt) {
       pending.finish(deny('permission_timeout'));
       return false;
@@ -81,7 +83,12 @@ export class ParticipantPermissions {
       if (this.remembered.size >= 256) this.remembered.delete(this.remembered.values().next().value);
       this.remembered.add(pending.repeat.key);
     }
-    pending.finish(scope==='native-session' ? {approved:true,scope} : allow ? true : deny('permission_operator_denied'));
+    if (scope==='native-session') pending.finish({approved:true,scope});
+    else if (scope==='native-rule') {
+      const suggestion=nativePermissionSuggestion(pending.request);
+      if (!suggestion) { pending.finish(deny('permission_request_invalid')); return false; }
+      pending.finish({approved:true,scope,updatedPermissions:[suggestion.update]});
+    } else pending.finish(allow ? true : deny('permission_operator_denied'));
     return true;
   }
 
