@@ -11,10 +11,22 @@ const inside=(root,path)=>{const r=relative(resolve(root),resolve(path));return 
 const read=async path=>JSON.parse(await readFile(path,'utf8'));
 const atomic=writeAtomicJson;
 
-export function createProcessInspector({run=promisify(execFile)}={}){
+export function createProcessInspector({run=promisify(execFile),inspectCommand=null}={}){
  const powershell=pid=>run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`try{$p=[System.Diagnostics.Process]::GetProcessById(${Number(pid)});try{[pscustomobject]@{pid=$p.Id;start=$p.StartTime.ToFileTimeUtc().ToString()}|ConvertTo-Json -Compress}catch{[pscustomobject]@{unknown=$true}|ConvertTo-Json -Compress}}catch [System.ArgumentException]{'{"alive":false}'}catch{[pscustomobject]@{unknown=$true}|ConvertTo-Json -Compress}`],{encoding:'utf8',windowsHide:true,shell:false,timeout:5000,maxBuffer:16384});
  const probe=async pid=>{if(!Number.isInteger(Number(pid))||Number(pid)<1)throw Error('invalid process identity');if(process.platform==='win32'){const {stdout}=await powershell(pid),value=JSON.parse(stdout.trim());if(value.alive===false)return null;if(value.unknown||!value.start)throw Error('process identity unavailable');return {pid:Number(value.pid),start:String(value.start)};}try{const stat=await readFile(`/proc/${Number(pid)}/stat`,'utf8'),tail=stat.slice(stat.lastIndexOf(')')+2).trim().split(/\s+/),start=tail[19];if(!start)throw Error('process identity unavailable');return {pid:Number(pid),start:String(start)};}catch(error){if(error?.code==='ENOENT')return null;throw error;}};
- return {async self(){const value=await probe(process.pid);if(!value?.start)throw Error('self process identity unavailable');return value;},async inspect(pid){return probe(pid);}};
+ async function inspect(pid){
+  if(!inspectCommand)return probe(pid);
+  const expected=Number(pid);
+  if(!Number.isInteger(expected)||expected<1||expected>0xffffffff)throw Error('invalid process identity');
+  const {stdout}=await run(inspectCommand,['--inspect-pid',String(expected)],{encoding:'utf8',windowsHide:true,shell:false,timeout:5000,maxBuffer:16384});
+  const value=JSON.parse(stdout);
+  if(value?.pid!==expected)throw Error('unexpected process identity');
+  if(value.alive===false && value.start==null)return null;
+  if(value.alive===false||typeof value.start!=='string'||!/^\d{1,20}$/.test(value.start)||
+     BigInt(value.start)===0n||BigInt(value.start)>0xffffffffffffffffn)throw Error('process start identity unavailable');
+  return {pid:expected,start:value.start};
+ }
+ return {async self(){const value=await inspect(process.pid);if(!value?.start)throw Error('self process identity unavailable');return value;},inspect};
 }
 
 export class ClaudeSessionLease {

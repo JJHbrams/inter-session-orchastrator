@@ -30,7 +30,7 @@ const observedPresentation=observed=>{
  const severity=['waiting','unknown'].includes(state)?'warning':state==='failed'?'error':state==='running'?'working':'neutral';
  return {label:brief(observed),state,severity,activity,active:state==='running'&&activity!=='none'};
 };
-const roomContextLabel=(state,label)=>({queued:'요청 대기',claimed:'요청 전달 중',submitting:'요청 전달 중',accepted:'요청 접수됨',running:`방 요청 · ${label}`,unknown:`복구 · ${label}`,blocked:`복구 · ${label}`,failed:`복구 · ${label}`,settings:`설정 · ${label}`,initializing:`연결 · ${label}`})[state]||'';
+const roomContextLabel=(state,label,beforeSend)=>({queued:'요청 대기',claimed:'요청 전달 중',submitting:'요청 전달 중',accepted:'요청 접수됨',running:`방 요청 · ${label}`,unknown:`복구 · ${label}`,blocked:beforeSend?'전송 전 대기':`복구 · ${label}`,failed:`복구 · ${label}`,settings:`설정 · ${label}`,initializing:`연결 · ${label}`})[state]||'';
 
 export function sessionPresentation(room,member,observed){
  const ownedChair=!!room.chair&&(member.session_id===room.chair.session_id||member.id==='chair'),deliveries=room.deliveries.filter(d=>d.membership_id===member.id&&['followup','steer'].includes(d.kind)),writerBlocker=member.writerBlocker||null;
@@ -40,8 +40,9 @@ export function sessionPresentation(room,member,observed){
  let state=view?.state||'idle',label=labels[state]||'대기 중',severity=['unknown','blocked'].includes(state)?'warning':state==='failed'?'error':state==='running'?'working':'neutral',reason=view?.reason||'',hint='카드를 눌러 세션 정보를 확인해요.';
  if(writerBlocker&&!localBlocker){state='unknown';label='결과 확인';severity='warning';reason=`다른 토론방의 요청(${writerBlocker.requestId}) 결과 확인이 먼저 필요해요.`;}
  if(state==='blocked'){
-  const code=pending.blocked_reason||'';
-  label=/draft|composer|입력/.test(code)?'입력 확인':/busy|idle/.test(code)?'대기 확인':/screen/.test(code)?'화면 확인':/identity|연결/.test(code)?'연결 확인':'전달 보류';
+  if(view.blocked)label='전송 전 대기';
+  else if(pending?.outcome==='failed')label='응답 실패';
+  else label='전달 보류';
  }
  if(ownedChair&&room.chair.status!=='ready'){state=room.chair.status;label=state==='initializing'?'생성 중':'연결 실패';severity=state==='initializing'?'neutral':'error';reason=room.chair.error||'별도 좌장을 준비하고 있어요.';}
  if(control){state='settings';label=control.status==='unknown'?'설정 확인':'설정 중';severity=control.status==='unknown'?'warning':'neutral';reason=control.error||'원래 세션의 모델 설정을 확인하고 있어요.';}
@@ -58,7 +59,7 @@ export function sessionPresentation(room,member,observed){
  const settingsReason=settingsAllowed?'':directCodex?'Codex 직접 연결은 원래 대화 설정을 따름':directClaude?'Claude 직접 연결은 원래 CLI 설정을 따름':nativeChat?'기존 Orca 채팅의 모델 설정은 이 토론장에서 변경하지 않아요.':room.archived_at?'보관된 토론장이에요.':member.left_at?'이탈한 세션이에요.':member.read_only?'읽기 전용 세션이에요.':ownedChair?'좌장 연결이 준비된 뒤 설정할 수 있어요.':'현재 실행 중인 세션과의 연결을 먼저 확인해줘.';
  const avatar=observedPresentation(observed);
  const context=[];
- const roomContext=roomContextLabel(roomState,roomLabel);
+ const roomContext=roomContextLabel(roomState,roomLabel,view?.blocked);
  if(roomContext && roomLabel!==(avatar?.label||label))context.push(roomContext);
  if(member.read_only && avatar)context.push('권한: 읽기 전용');
  return {state,label,severity,reason,hint,caption,ownedChair,pending,writerBlocker,settingsAllowed,settingsReason,directClaude,directCodex,activity,active,avatar,card:avatar||{label,state,severity,activity,active},contextLabel:context.join(' · ')};
@@ -82,7 +83,7 @@ export function renderSessionDetail({document,room,member,view,avatar,actions}){
  if(!view.directClaude&&!view.directCodex){const settings=button('모델 · effort 설정',actions.settings,{disabled:!view.settingsAllowed,title:view.settingsReason,className:'session-settings-action'});settings.setAttribute('aria-label',`${member.alias||'좌장'} 모델·effort 설정`);model.append(settings);}
  if(capabilitiesFor(member).transport==='orca-native-chat'&&actions.refreshMetadata){model.append(button('모델 정보 다시 확인',actions.refreshMetadata,{disabled:member.modelSettings?.lookup?.status==='pending'}),node(document,'p',member.modelSettings?.lookup?.status==='failed'?'원래 세션의 설정 정보를 읽지 못했어요. 다시 확인할 수 있어요.':member.modelSettings?.observed?.reasonCode?'원래 세션이 일부 설정 값을 제공하지 않았어요. 확인된 값만 표시해요.':'초대 시와 응답 후 원래 세션의 설정 정보를 읽어와요.','session-helper'));}
  model.append(node(document,'p',view.settingsReason||(view.ownedChair?'변경은 다음 응답부터 적용돼요.':observed?`마지막 확인: ${new Date(observed.observedAt).toLocaleString('ko-KR')}. 설정 창에서 현재값을 다시 조회할 수 있어요.`:'확인된 설정값이 없어요. 모델 · effort 설정을 열면 원래 세션에서 조회해요. 조회에는 최대 2분이 걸릴 수 있어요.'),'session-helper'));
-  if(view.reason||unknown.length||view.pending||view.writerBlocker){const diagnostics=section('상태와 복구','STATUS');
+  if(view.reason||unknown.length||view.pending||view.writerBlocker){const diagnostics=section(view.pending?.state==='queued' && !view.writerBlocker?'전달 대기 상태':'상태와 복구','STATUS');
   for(const run of unknown){const item=node(document,'div','','session-diagnostic');item.append(node(document,'strong','이전 실행 확인 필요'),node(document,'p',run.error||'응답 접수 여부를 확인하지 못했어요.'));if(run.output_json)item.append(button('저장된 답변 반영',()=>actions.reconcile(run.id),{disabled:!!room.paused_at||!!room.archived_at}),node(document,'p','모델을 다시 호출하지 않고 저장된 응답을 검증해 토론장에 반영해요.','session-helper'));else item.append(node(document,'p','저장된 답변이 없어 재전송하지 않아. 실행 이력을 확인해줘.','session-helper'));diagnostics.append(item);}
   if(view.writerBlocker){const info=node(document,'dl','','session-facts');for(const [label,value] of [['차단 요청 ID',view.writerBlocker.requestId],['전달 상태',view.writerBlocker.state],['확인 사유',view.writerBlocker.reason]]){if(value){info.append(node(document,'dt',label),node(document,'dd',value));}}diagnostics.append(info);if(view.writerBlocker.roomId!==room.id)diagnostics.append(node(document,'p',`이 요청은 다른 토론방(${view.writerBlocker.roomId})에 있어요. 해당 방에서 상태를 확인해줘.`,'session-helper'));else diagnostics.append(node(document,'p','상태 확인은 원래 제출과 응답만 다시 읽고 작업을 재전송하지 않아요. 근거가 없으면 결과 확인 상태를 유지해 원래 연결과 이력을 확인해줘.','session-helper'));}
   else if(view.pending){const info=node(document,'dl','','session-facts');for(const [label,value] of [['요청 ID',view.pending.request_id],['전달 상태',view.pending.state]]){if(value){info.append(node(document,'dt',label),node(document,'dd',value));}}diagnostics.append(info);}

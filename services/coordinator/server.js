@@ -248,7 +248,7 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
      debates=new DebateCoordinator(store,{chairs,knowledge});
      nativeChatAdapter=options.nativeChatAdapter||createOrcaNativeChatAdapter();
      permissions=new ParticipantPermissions(request=>permissionOwner(store,request));
-     directAdapter=options.directAdapter||createClaudeSessionAdapter({requestPermission:options.approvalToken?request=>permissions.request(request):null});
+     directAdapter=options.directAdapter||createClaudeSessionAdapter({processInspector:options.claudeProcessInspector,requestPermission:options.approvalToken?request=>permissions.request(request):null});
      codexDirectAdapter=options.codexDirectAdapter||createCodexSessionAdapter({requestPermission:options.approvalToken?request=>permissions.request({...request,provider:'codex'}):null});
      metadataObserver=new ParticipantMetadataObserver(store,{adapter:options.metadataAdapter||nativeChatAdapter,track});
      officeObserver=options.officeObserver||new OfficeObserver({officeRoots:options.officeRoots,clock:options.officeClock});

@@ -9,9 +9,9 @@ import {createCoordinator} from '../services/coordinator/server.js';
 const identity={provider:'claude',host:'orca/local',nativeId:'original-claude',cwd:'C:/project',profile:'default'};
 const directBinding={...identity,mode:'resume',ownership:'borrowed',handle:identity.nativeId,incarnation:'claude-direct:stable',verified:true,capabilities:{transport:'claude-direct',automaticInput:true,followup:true,steer:false,rawInspect:false,mcpPull:false}};
 
-async function fixture(t,{requireLiveOptIn=false}={}){
+async function fixture(t,{requireLiveOptIn=false,currentReadiness=null}={}){
  const directory=await mkdtemp(join(tmpdir(),'claude-direct-runtime-')),calls=[];
- const direct={async verify(input){calls.push(['verify',input]);return {...directBinding};},async preflight(_binding,_session,{allowDreyPeer}={}){calls.push(['preflight',allowDreyPeer]);return requireLiveOptIn&&!allowDreyPeer?{ok:false,reasonCode:'native_session_busy',reason:'waiting for existing owner'}:{ok:true};},async send(_binding,_session,prompt,requestId,{observeOnly=false,receipt,onPrepared}={}){calls.push([observeOnly?'observe':'send',prompt]);const saved=receipt||{transport:'claude-direct',requestId,operationId:'operation-1',nativeId:identity.nativeId,cwd:identity.cwd,payloadFingerprint:createHash('sha256').update(prompt).digest('hex'),leaseToken:'lease-1'};if(observeOnly)return {ok:true,receipt:saved,reply:{body:'Recovered direct response',turnId:'operation-1',itemIds:['result-1']}};await onPrepared(saved);return {ok:true,receipt:saved,reply:{body:'Direct original-session response',turnId:'operation-1',itemIds:['result-1']}};}};
+ const direct={async verify(input){calls.push(['verify',input]);return {...directBinding};},async preflight(_binding,_session,{allowDreyPeer}={}){calls.push(['preflight',allowDreyPeer]);if(currentReadiness)return currentReadiness();return requireLiveOptIn&&!allowDreyPeer?{ok:false,reasonCode:'native_session_busy',reason:'waiting for existing owner'}:{ok:true};},async send(_binding,_session,prompt,requestId,{observeOnly=false,receipt,onPrepared}={}){calls.push([observeOnly?'observe':'send',prompt]);const saved=receipt||{transport:'claude-direct',requestId,operationId:'op-'+requestId,nativeId:identity.nativeId,cwd:identity.cwd,payloadFingerprint:createHash('sha256').update(prompt).digest('hex'),leaseToken:'lease-1'};if(observeOnly)return {ok:true,receipt:saved,reply:{body:'Recovered direct response',turnId:saved.operationId,itemIds:['result-1']}};await onPrepared(saved);return {ok:true,receipt:saved,reply:{body:'Direct original-session response',turnId:saved.operationId,itemIds:['result-1']}};}};
  const native={discover:async()=>{calls.push(['orca-discover']);return {sessions:[],errors:[]};},preflight(){throw Error('Orca must not receive direct Claude');},send(){throw Error('Orca must not receive direct Claude');}};
  const runtime=createCoordinator({port:0,dbPath:join(directory,'rooms.sqlite'),knowledgeRoot:join(directory,'knowledge'),scheduler:false,directAdapter:direct,nativeChatAdapter:native,participantAdapter:{preflight(){throw Error('terminal must not receive direct Claude');},send(){throw Error('terminal must not receive direct Claude');}},log:{error(){}}});
  t.after(async()=>{await runtime.close();await rm(directory,{recursive:true,force:true});});
@@ -28,8 +28,8 @@ test('Claude direct endpoint verifies official bindings, migrates only unattempt
  assert.equal(response.status,201);assert.equal(registered.session.id,old.session.id);assert.equal(registered.session.alias,old.session.alias);assert.equal(registered.session.native_id,identity.nativeId);assert.equal(registered.binding.mode,'resume');assert.equal(registered.binding.policy_revision,'kept-policy');assert.equal(JSON.parse(registered.binding.capabilities).automaticInput,false);
  assert.equal(f.runtime.store.db.prepare('SELECT binding_id FROM deliveries WHERE id=?').get(delivery.id).binding_id,registered.binding.id);
  assert.equal((await f.runtime.participants.tick()).length,0);await f.post(`api/rooms/${room.id}/sessions/${old.session.id}/automation`,{enabled:true});const results=await f.runtime.participants.tick();assert.equal(results[0].state,'completed');assert.equal(f.calls.filter(x=>x[0]==='send').length,1);assert.equal(f.calls.some(x=>x[0]==='orca-discover'),false);
- const duplicate=f.runtime.store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(delivery.id);assert.throws(()=>f.runtime.store.replyFromAdapter(delivery.id,duplicate.attempt_id,{bindingId:registered.binding.id,incarnation:registered.binding.incarnation,receipt:{...JSON.parse(duplicate.receipt_json),operationId:'forged'},reply:{body:'forged',turnId:'operation-1',itemIds:['result-1']}}),/uncorrelated/);
- assert.throws(()=>f.runtime.store.replyFromAdapter(delivery.id,duplicate.attempt_id,{bindingId:registered.binding.id,incarnation:registered.binding.incarnation,receipt:{...JSON.parse(duplicate.receipt_json),payloadFingerprint:'0'.repeat(64)},reply:{body:'forged',turnId:'operation-1',itemIds:['result-1']}}),/uncorrelated/);
+ const duplicate=f.runtime.store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(delivery.id);assert.throws(()=>f.runtime.store.replyFromAdapter(delivery.id,duplicate.attempt_id,{bindingId:registered.binding.id,incarnation:registered.binding.incarnation,receipt:{...JSON.parse(duplicate.receipt_json),operationId:'forged'},reply:{body:'forged',turnId:JSON.parse(duplicate.receipt_json).operationId,itemIds:['result-1']}}),/uncorrelated/);
+ assert.throws(()=>f.runtime.store.replyFromAdapter(delivery.id,duplicate.attempt_id,{bindingId:registered.binding.id,incarnation:registered.binding.incarnation,receipt:{...JSON.parse(duplicate.receipt_json),payloadFingerprint:'0'.repeat(64)},reply:{body:'forged',turnId:JSON.parse(duplicate.receipt_json).operationId,itemIds:['result-1']}}),/uncorrelated/);
  assert.equal((await f.runtime.participants.retry(room.id,delivery.id)).state,'completed');assert.equal(f.runtime.store.db.prepare('SELECT count(*) n FROM messages WHERE reply_request_id=?').get(delivery.request_id).n,1);
 });
 
@@ -70,4 +70,27 @@ test('new live calls send while previously queued calls require their own explic
  const reply=roomState.messages.find(message=>message.reply_request_id===old.request_id);
  assert.equal(reply?.reply_to,old.message_id);
  assert.equal(reply?.sender_session_id,registered.session.id);
+});
+
+test('three unsent Claude requests share a busy check then deliver once per original request after the owner is ready',async t=>{
+ const busy={ok:false,reasonCode:'native_session_busy',diagnosticCode:'owner_busy',reason:'원래 대화가 작업 중이야.'};
+ let readiness=busy;
+ const f=await fixture(t,{currentReadiness:()=>readiness});
+ const registered=await (await f.post('api/sessions/claude-direct',{...identity,automaticInput:true})).json();
+ const store=f.runtime.store,room=store.createRoom('Concurrent owner'),member=store.join(room.id,registered.session.id,false);
+ const requests=['one','two','three'].map(body=>store.post({roomId:room.id,body,kind:'followup',targets:[member.id]}).deliveries[0]);
+ await f.runtime.tick();
+ assert.equal(f.calls.filter(x=>x[0]==='preflight').length,1);
+ for(const item of store.room(room.id).deliveries){
+   assert.equal(item.state,'queued');assert.equal(item.preflight_code,'owner_busy');assert.ok(item.preflight_checked_at);
+ }
+ assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM attempts').get().n,0);
+ assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM participant_dispatches').get().n,0);
+ assert.equal(f.calls.filter(x=>x[0]==='send').length,0);
+ readiness={ok:true};
+ await f.runtime.tick();await f.runtime.tick();
+ assert.equal(f.calls.filter(x=>x[0]==='send').length,3);
+ const recovered=store.room(room.id);
+ assert.deepEqual(recovered.deliveries.map(d=>[d.state,d.preflight_code]),requests.map(()=>['completed',null]));
+ assert.deepEqual(recovered.messages.filter(m=>m.reply_request_id).map(m=>m.reply_request_id),requests.map(d=>d.request_id));
 });

@@ -19,7 +19,10 @@ mod app {
         time::Duration,
     };
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
+        Foundation::{
+            CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+            WAIT_OBJECT_0,
+        },
         Storage::FileSystem::FILE_SHARE_NONE,
         System::{
             Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
@@ -38,8 +41,8 @@ mod app {
                 InitializeProcThreadAttributeList, OpenProcess, ResumeThread, TerminateProcess,
                 UpdateProcThreadAttribute, WaitForMultipleObjects, CREATE_NO_WINDOW,
                 CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
-                LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-                STARTUPINFOEXW,
+                LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+                PROCESS_QUERY_LIMITED_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
             },
         },
     };
@@ -155,6 +158,24 @@ mod app {
             return Err(io::Error::last_os_error());
         }
         Ok(((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64)
+    }
+    fn inspect_process(pid: u32) -> io::Result<Option<u64>> {
+        let process =
+            match Handle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }) {
+                Ok(process) => process,
+                Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
+                    return Ok(None)
+                }
+                Err(error) => return Err(error),
+            };
+        let start = unsafe { created_at(process.0) }?;
+        let mut exit_code = 0;
+        if unsafe { GetExitCodeProcess(process.0, &mut exit_code) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // STILL_ACTIVE is returned for a running process. A conservatively held, exiting
+        // process will have disappeared by the next ownership check.
+        Ok((exit_code == 259).then_some(start))
     }
     fn quote(v: &OsStr) -> String {
         let s = v.to_string_lossy();
@@ -298,6 +319,24 @@ mod app {
         (p, t)
     }
     pub fn run() {
+        let mut arguments = env::args_os().skip(1);
+        if arguments.next().as_deref() == Some(OsStr::new("--inspect-pid")) {
+            let pid = arguments
+                .next()
+                .and_then(|s| s.to_str()?.parse::<u32>().ok())
+                .filter(|&p| p > 0)
+                .unwrap_or_else(|| usage());
+            if arguments.next().is_some() {
+                usage();
+            }
+            let result = match inspect_process(pid) {
+                Ok(Some(start)) => serde_json::json!({"pid":pid,"start":start.to_string()}),
+                Ok(None) => serde_json::json!({"pid":pid,"alive":false}),
+                Err(error) => fail("PROCESS_QUERY_FAILED", &error.to_string()),
+            };
+            println!("{}", result);
+            return;
+        }
         let a = args();
         if unsafe { parent_of(GetCurrentProcessId()) } != Some(a.parent) {
             fail(

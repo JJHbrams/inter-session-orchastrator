@@ -7,6 +7,21 @@ import {fileURLToPath} from 'node:url';
 import {fork} from 'node:child_process';
 import {ClaudeSessionLease,createProcessInspector} from '../adapters/claude/session-lease.js';
 
+test('packaged PID inspection only accepts the requested native identity and explicit absence',async()=>{
+ const pid=2817,start='134396888128703322',cmd='C:/runtime/guardian.exe';
+ let reply={pid,start};
+ const inspector=createProcessInspector({inspectCommand:cmd,async run(executable,args,options){
+   assert.equal(executable,cmd);assert.deepEqual(args,['--inspect-pid',String(pid)]);assert.equal(options.shell,false);
+   if(reply instanceof Error)throw reply;
+   return {stdout:JSON.stringify(reply)};
+ }});
+ assert.deepEqual(await inspector.inspect(pid),{pid,start});
+ reply={pid,alive:false};assert.equal(await inspector.inspect(pid),null);
+ for(const invalid of [{pid:1,start},{pid,start:0},{pid,start:'18446744073709551616'},{pid,alive:false,start},Error('access denied')]){
+   reply=invalid;await assert.rejects(()=>inspector.inspect(pid));
+ }
+});
+
 const fixture=async state=>{const root=await mkdtemp(join(tmpdir(),'claude-lease-')),inspector={async self(){return {pid:1,start:'self'};},async inspect(pid){return state.get(pid);}};return {root,inspector,lease:new ClaudeSessionLease({root,processInspector:inspector})};};
 test('default inspector returns a stable self identity and definitive dead PID',async()=>{const inspector=createProcessInspector(),self=await inspector.self(),same=await inspector.inspect(process.pid);assert.equal(same.pid,self.pid);assert.equal(same.start,self.start);assert.equal(await inspector.inspect(2147483647),null);await assert.rejects(()=>inspector.inspect(0));});
 test('a live acquired owner blocks a second lease',async()=>{const state=new Map([[1,{pid:1,start:'self'}]]),f=await fixture(state),first=await f.lease.acquire('same'),second=await f.lease.acquire('same');assert.ok(first.token);assert.equal(second.reasonCode,'session_lease_held');});

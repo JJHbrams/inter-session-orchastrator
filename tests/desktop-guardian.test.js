@@ -11,6 +11,16 @@ const fixture = resolve(root, 'tests', 'fixtures', 'guardian-child.mjs');
 const parentFixture = resolve(root, 'tests', 'fixtures', 'guardian-parent.mjs');
 const sentinelFixture = resolve(root, 'tests', 'fixtures', 'guardian-grandchild.mjs');
 
+test('guardian read-only inspection identifies a live PID and distinguishes a missing PID', {skip:process.platform!=='win32'},()=>{
+ const inspect=pid=>spawnSync(guardian,['--inspect-pid',String(pid)],{encoding:'utf8',windowsHide:true,timeout:5000});
+ const first=inspect(process.pid);
+ assert.equal(first.status,0);const result=JSON.parse(first.stdout);
+ assert.equal(result.pid,process.pid);assert.match(result.start,/^[1-9][0-9]+$/);
+ assert.deepEqual(JSON.parse(inspect(process.pid).stdout),result);
+ assert.deepEqual(JSON.parse(inspect(2147483647).stdout),{pid:2147483647,alive:false});
+ assert.notEqual(inspect(0).status,0);
+});
+
 const delay = milliseconds => new Promise(resolveDelay => setTimeout(resolveDelay, milliseconds));
 const exitOf = child => new Promise(resolveExit => child.once('exit', (code, signal) => resolveExit({ code, signal })));
 

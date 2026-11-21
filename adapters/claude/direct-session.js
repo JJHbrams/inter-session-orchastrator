@@ -71,6 +71,10 @@ export async function verifyClaudeTranscript(input, configDirectory) {
 /** Native Claude metadata only; never reads peer .key files or calls an Orca service. */
 export function createClaudeOwnershipGuard({configDirectory, processInspector}) {
   const registryDirectory = join(configDirectory, 'sessions');
+  const uncertain = (diagnosticCode,reason) => fail('native_owner_unverified',reason,{diagnosticCode});
+  const probeFailed = error => error?.killed || error?.code==='ETIMEDOUT' ?
+    uncertain('owner_probe_timeout','Claude 프로세스 확인 시간이 초과됐어. 요청은 전송 전 대기 중이야.') :
+    uncertain('owner_probe_unavailable','Claude 프로세스의 시작 시각을 조회할 수 없어. 소유권을 확인하면 전달할게.');
   async function rows() {
     const entries = await readdir(registryDirectory, {withFileTypes:true});
     return entries.filter(entry => entry.isFile() && /^\d+\.json$/.test(entry.name));
@@ -84,7 +88,7 @@ export function createClaudeOwnershipGuard({configDirectory, processInspector}) 
   }
   async function check(input, own=null) {
     let entries;
-    try { entries = await rows(); } catch { return refusal('native_owner_unverified'); }
+    try { entries = await rows(); } catch { return uncertain('owner_registry_unavailable','Claude의 실행 세션 목록을 열 수 없어. 다음 검사까지 전송을 기다려.'); }
     let externalOwner = null;
     for (const entry of entries) {
       const pid = Number(entry.name.slice(0,-5));
@@ -93,29 +97,31 @@ export function createClaudeOwnershipGuard({configDirectory, processInspector}) 
         info = await stat(join(registryDirectory,entry.name));
         if (info.size > 131072) throw Error('registry record too large');
         row = await readJson(join(registryDirectory,entry.name));
-      } catch {
-        try { const actual = await processInspector.inspect(pid); if (actual && !predatesProcess(info,actual)) return refusal('native_owner_unverified'); }
-        catch { return refusal('native_owner_unverified'); }
-        continue;
-      }
-      if (!row || Number(row.pid) !== pid || typeof row.sessionId !== 'string') {
-        try { const actual = await processInspector.inspect(pid); if (actual && !predatesProcess(info,actual)) return refusal('native_owner_unverified'); }
-        catch { return refusal('native_owner_unverified'); }
+      } catch { row=null; }
+      if (!row || Number(row.pid) !== pid || typeof row.sessionId !== 'string' || !row.sessionId) {
+        try {
+          const actual=await processInspector.inspect(pid);
+          if(actual && !predatesProcess(info,actual))
+            return uncertain('owner_registry_record_invalid','실행 중인 Claude 세션의 등록 정보를 읽을 수 없어. 어느 대화인지 확인될 때까지 기다려.');
+        } catch(error) { return probeFailed(error); }
         continue;
       }
       if (row.sessionId.toLowerCase() !== input.nativeId.toLowerCase()) continue;
       let actual;
-      try { actual = await processInspector.inspect(pid); } catch { return refusal('native_owner_unverified'); }
+      try { actual = await processInspector.inspect(pid); } catch(error) { return probeFailed(error); }
       if (!actual) continue;
-      if (!row.procStart || !actual.start) return refusal('native_owner_unverified');
+      if (!row.procStart || !actual.start) return uncertain('owner_start_missing','원래 Claude 세션과 프로세스의 시작 시각을 대조할 수 없어.');
       // Stale PID reuse is not the recorded owner. Never decide this from process name.
       if (String(row.procStart) !== String(actual.start)) continue;
       if (own && own.pid === pid && String(own.start) === String(actual.start) &&
           normalize(row.cwd) === normalize(input.cwd)) continue;
-      if (externalOwner) return refusal('native_owner_unverified');
+      if (externalOwner) return uncertain('owner_ambiguous','같은 Claude 대화에 실행 중인 소유자가 둘 이상이어서 전달을 기다려.');
       externalOwner = {pid, start:String(actual.start), status:row.status || 'unknown'};
     }
-    return externalOwner ? refusal('native_session_busy', {owner:externalOwner}) : {ok:true};
+    if(!externalOwner)return {ok:true};
+    if(externalOwner.status==='busy')
+      return fail('native_session_busy','원래 Claude 대화가 작업 중이야. 요청은 대기열에 있고, 현재 작업이 끝나면 다시 확인해.',{owner:externalOwner,diagnosticCode:'owner_busy'});
+    return refusal('native_session_busy', {owner:externalOwner,diagnosticCode:'owner_open'});
   }
   return {check, ownRegistration};
 }
@@ -180,6 +186,7 @@ export function createClaudeSessionAdapter({
       if (allowDreyPeer && readiness.reasonCode === 'native_session_busy' && owner?.status === 'idle') {
         const peer = await dreyPeer.prepare(verified,owner);
         if (peer.ok) return {ok:true,peerPlan:peer.plan,peerOwner:owner};
+        return fail('native_session_busy',peer.reason||'열린 Drey 대화와의 연결을 확인하고 있어.',{owner,diagnosticCode:peer.reasonCode||'peer_unverified'});
       }
       return readiness;
     } catch { return refusal('native_owner_unverified'); }

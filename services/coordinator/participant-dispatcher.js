@@ -38,7 +38,7 @@ export class ParticipantDispatcher {
       FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN memberships mb ON mb.id=d.membership_id
       JOIN sessions s ON s.id=mb.session_id JOIN bindings b ON b.id=d.binding_id JOIN rooms r ON r.id=m.room_id
       WHERE d.state='queued' AND d.kind IN ('followup','steer') AND mb.left_at IS NULL AND mb.read_only=0
-      AND mb.role<>'chair' AND r.archived_at IS NULL AND r.paused_at IS NULL AND b.active=1`).all()
+      AND mb.role<>'chair' AND r.archived_at IS NULL AND r.paused_at IS NULL AND b.active=1 ORDER BY d.created_at,d.rowid`).all()
       .filter(row => (!this.debates||this.debates.canDispatch(row.message_id))).filter(row => { try { const caps=JSON.parse(row.capabilities || '{}'); return caps.transport==='codex-direct' ? !!(row.automatic_input===null||row.automatic_input===undefined?caps.automaticInput:row.automatic_input) : !!caps.automaticInput; } catch { return false; } });
   }
 
@@ -107,13 +107,21 @@ export class ParticipantDispatcher {
     return record;
   }
 
-  async dispatch(row, { confirmedComposer = null } = {}) {
+  async dispatch(row, { confirmedComposer = null, ownerBlocks = null } = {}) {
     if (this.inflight.has(row.id)) return { deliveryId: row.id, state: 'inflight', message: 'delivery is already being evaluated' };
     this.inflight.add(row.id);
     try {
     const prior = this.store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(row.id);
     if (prior) return this.observe(row, prior);
-    let readiness = await this.adapter.preflight(row, row, { confirmedComposer, allowDreyPeer:claudeDirect(row)&&row.live_peer_eligible===1, completedPrompts:this.completedPrompts(row) });
+    const allowDreyPeer=claudeDirect(row)&&row.live_peer_eligible===1;
+    const ownerKey=claudeDirect(row) && ownerBlocks ? JSON.stringify([row.session_id,row.binding_id,allowDreyPeer]) : null;
+    let readiness = ownerKey && ownerBlocks.get(ownerKey);
+    if(!readiness){
+      readiness=await this.adapter.preflight(row,row,{confirmedComposer,allowDreyPeer,completedPrompts:this.completedPrompts(row)});
+      if(ownerKey && !readiness.ok && ['native_session_busy','native_owner_unverified'].includes(readiness.reasonCode)){
+        ownerBlocks.set(ownerKey,readiness);
+      }
+    }
     if(nativeChat(row)&&readiness.reasonCode==='identity_changed'&&this.adapter.reconnect){
       const verified=await this.adapter.reconnect(row,row);
       if(verified?.verified){
@@ -124,7 +132,15 @@ export class ParticipantDispatcher {
         readiness=await this.adapter.preflight(row,row);
       }
     }
-    if (!readiness.ok){this.store.db.prepare("UPDATE deliveries SET blocked_reason=? WHERE id=? AND state='queued'").run(readiness.reason,row.id);return { deliveryId: row.id, state: 'skipped', message: readiness.reason };}
+    if (!readiness.ok){
+      const code=readiness.diagnosticCode||readiness.reasonCode||null;
+      const recentlyChecked=Date.parse(row.preflight_checked_at)>Date.now()-60_000;
+      if(!recentlyChecked || row.blocked_reason!==readiness.reason || row.preflight_code!==code){
+        this.store.db.prepare("UPDATE deliveries SET blocked_reason=?,preflight_code=?,preflight_checked_at=? WHERE id=? AND state='queued'")
+          .run(readiness.reason,code,now(),row.id);
+      }
+      return {deliveryId:row.id,state:'skipped',message:readiness.reason};
+    }
     if(this.debates?.reactive&&!this.debates.reactive.canStartParticipant(row.message_id))return {deliveryId:row.id,state:'skipped',message:'안건의 동시 응답 한도를 기다리고 있어.'};
     let configPath;
     try { configPath = nativeChat(row)||directNative(row) ? '' : this.config(row); } catch (error) { return { deliveryId: row.id, state: 'skipped', message: error.message }; }
@@ -248,7 +264,7 @@ export class ParticipantDispatcher {
     return { deliveryId: row.id, state: status, message: error || (status === 'accepted' ? nativeChat(row) ? 'native request accepted; awaiting correlated assistant reply' : 'input accepted; awaiting authenticated reply' : status) };
   }
 
-  async tick() { if (this.ticking) return this.ticking; this.ticking = (async () => { const results = []; for (const row of this.pendingNative()){if(this.inflight.has(row.id))continue;this.inflight.add(row.id);try{const record=this.store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(row.id);results.push(await this.observe(row,record));}finally{this.inflight.delete(row.id);}} for (const row of this.eligible()){try{results.push(await this.dispatch(row));}catch(error){this.store.db.prepare("UPDATE deliveries SET blocked_reason=? WHERE id=? AND state='queued'").run(error.message,row.id);results.push({deliveryId:row.id,state:'skipped',message:error.message});}} return results; })(); try { return await this.ticking; } finally { this.ticking = null; } }
+  async tick() { if (this.ticking) return this.ticking; this.ticking = (async () => { const results = []; for (const row of this.pendingNative()){if(this.inflight.has(row.id))continue;this.inflight.add(row.id);try{const record=this.store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(row.id);results.push(await this.observe(row,record));}finally{this.inflight.delete(row.id);}} const ownerBlocks=new Map(); for (const row of this.eligible()){try{results.push(await this.dispatch(row,{ownerBlocks}));}catch(error){this.store.db.prepare("UPDATE deliveries SET blocked_reason=? WHERE id=? AND state='queued'").run(error.message,row.id);results.push({deliveryId:row.id,state:'skipped',message:error.message});}} return results; })(); try { return await this.ticking; } finally { this.ticking = null; } }
   confirmation(row, snapshot) {
     const nowMs = Date.now();
     for (const [nonce, value] of this.composerConfirmations) if (value.expiresAt <= nowMs) this.composerConfirmations.delete(nonce);
