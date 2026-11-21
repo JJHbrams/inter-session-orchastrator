@@ -48,7 +48,7 @@ export function createClaudeSessionLauncher({
         if(prompt===null)args.push('--tools','');
         if(input.model)args.push('--model',input.model);
         if(input.effort)args.push('--effort',input.effort);
-        if(prompt!==null&&input.toolApproval==='decline')args.push('--permission-mode','dontAsk');
+        if(prompt!==null&&input.toolApproval==='decline')args.push('--permission-prompts','none');
         // The positional prompt follows every option behind the CLI's supported
         // end-of-options delimiter so user text such as "--help" is never parsed
         // as a Claude flag.

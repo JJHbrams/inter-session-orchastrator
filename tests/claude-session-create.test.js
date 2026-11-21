@@ -27,7 +27,7 @@ test('an explicit decline keeps native allowed tools and rejects further approva
  const calls=[],prompt='Use no host tools.';
  const launcher=createClaudeSessionLauncher({spawnProcess:(_command,args)=>{calls.push(args);return child()},verify:async()=>binding,verifyInitialPrompt:async()=>true});
  await launcher.launch({provider:'claude',cwd:'C:/work',operationId:id,initialPrompt:prompt,toolApproval:'decline'});
- assert.deepEqual(calls[0],['--print','--session-id',id,'--permission-mode','dontAsk','--',prompt]);
+ assert.deepEqual(calls[0],['--print','--session-id',id,'--permission-prompts','none','--',prompt]);
  assert.equal(calls[0].includes('--tools'),false);
 });
 
