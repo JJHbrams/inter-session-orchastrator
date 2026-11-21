@@ -1,6 +1,8 @@
 import {writeAtomicJson} from './atomic-file.js';
 import {createHash, randomUUID} from 'node:crypto';
+import {createReadStream} from 'node:fs';
 import {open, readFile, readdir, stat, mkdir} from 'node:fs/promises';
+import {createInterface} from 'node:readline';
 import {homedir} from 'node:os';
 import {join, resolve, isAbsolute} from 'node:path';
 import {spawn} from 'node:child_process';
@@ -33,6 +35,89 @@ const atomicJson = writeAtomicJson;
 const delay = ms => new Promise(done => setTimeout(done, ms));
 const core = ['transport','requestId','operationId','nativeId','cwd','payloadFingerprint','leaseToken'];
 const matchesReceipt = (left,right) => core.every(key => typeof left?.[key] === 'string' && left[key] === right?.[key]);
+const transcriptId = row => row?.uuid || row?.id || row?.message?.id || null;
+const transcriptParent = row => row?.parentUuid || row?.parent_uuid || row?.parentId || row?.parent_id || row?.message?.parentUuid || null;
+const transcriptRole = row => row?.type === 'user' || row?.type === 'assistant' ? row.type : row?.message?.role;
+const transcriptText = row => {
+  const content=row?.message?.content ?? row?.content;
+  if(typeof content==='string') return content;
+  if(!Array.isArray(content)) return '';
+  return content.filter(part=>part?.type==='text' && typeof part.text==='string').map(part=>part.text).join('');
+};
+const toolUseIds = row => {
+  const content=row?.message?.content ?? row?.content;
+  return Array.isArray(content) ? content.filter(part=>part?.type==='tool_use' && typeof part.id==='string').map(part=>part.id) : [];
+};
+const toolResultIds = row => {
+  const content=row?.message?.content ?? row?.content;
+  return Array.isArray(content) ? content.filter(part=>part?.type==='tool_result' && typeof part.tool_use_id==='string').map(part=>part.tool_use_id) : [];
+};
+const isPureToolResult = row => {
+  const content=row?.message?.content ?? row?.content;
+  return Array.isArray(content) && content.length>0 && content.some(part=>part?.type==='tool_result' && typeof part.tool_use_id==='string') &&
+    content.every(part=>(part?.type==='tool_result' && typeof part.tool_use_id==='string') || part?.type==='image');
+};
+const transparentUser = row => row?.isMeta===true || row?.isCompactSummary===true || isPureToolResult(row);
+const terminalReason = row => row?.stop_reason || row?.stopReason || row?.message?.stop_reason || row?.message?.stopReason || null;
+// Claude's known synthetic closure marker is not a model answer.  Do not turn
+// arbitrary short text, API errors, or a merely synthetic-looking row into a failure.
+const terminalSynthetic = row => String(row?.model || row?.message?.model || '').toLowerCase()==='<synthetic>' &&
+  transcriptText(row).trim()==='No response requested.' && row?.isApiErrorMessage===false;
+const transcriptClosedWithoutReply = (receipt, reason) => fail('claude_turn_closed_without_reply',reason,{terminalWithoutReply:true,terminalTurnId:receipt.operationId,receipt});
+
+// Recovery is deliberately narrower than ordinary transcript inspection: it follows one
+// exact submitted user row and refuses forks, sidechains, unresolved tools, and later users.
+export function recoverClaudeTranscriptTurn(rows,{nativeId:expectedNativeId,cwd,prompt,requestId,receipt,maxReplyBytes=2_000_000}={}) {
+  if(!Array.isArray(rows)||!receipt||!expectedNativeId||!requestId||typeof prompt!=='string') return null;
+  const indexed=rows.map((row,index)=>({row,index,id:transcriptId(row),parent:transcriptParent(row),role:transcriptRole(row)}));
+  const sidechain=new Set(indexed.filter(x=>x.row?.isSidechain===true).map(x=>x.id).filter(Boolean));
+  for(let changed=true;changed;){changed=false;for(const entry of indexed)if(entry.id&&!sidechain.has(entry.id)&&entry.parent&&sidechain.has(entry.parent)){sidechain.add(entry.id);changed=true;}}
+  const roots=indexed.filter(x=>!sidechain.has(x.id)&&x.id===requestId&&x.role==='user'&&
+    String(x.row?.sessionId||x.row?.session_id||'')===String(expectedNativeId)&&normalize(x.row?.cwd)===normalize(cwd)&&transcriptText(x.row)===prompt);
+  if(roots.length!==1) return null;
+  const root=roots[0], reachable=new Set([root.id]); let changed=true;
+  while(changed){changed=false;for(const entry of indexed)if(entry.id&&!sidechain.has(entry.id)&&entry.parent&&reachable.has(entry.parent)&&!reachable.has(entry.id)){reachable.add(entry.id);changed=true;}}
+  const turn=indexed.filter(x=>x.index>=root.index&&!sidechain.has(x.id));
+  // A later normal user row is a new human turn even when Claude links it to the
+  // preceding assistant. Tool-result rows are the sole user-shaped continuation.
+  const independent=turn.find(x=>x.index>root.index&&x.role==='user'&&!transparentUser(x.row));
+  const primary=turn.filter(x=>reachable.has(x.id)&&(!independent||x.index<independent.index));
+  const byId=new Map();for(const entry of primary){const prior=byId.get(entry.id);if(!prior||terminalReason(entry.row))byId.set(entry.id,entry);}
+  const chain=[...byId.values()].sort((a,b)=>a.index-b.index);
+  const pending=new Set();for(const entry of chain){for(const id of toolUseIds(entry.row))pending.add(id);for(const id of toolResultIds(entry.row))pending.delete(id);}
+  const terminals=chain.filter(x=>x.role==='assistant'&&['end_turn','stop_sequence'].includes(terminalReason(x.row)));
+  if(terminals.length!==1) return null;
+  const terminal=terminals[0];
+  // Attachment/hook spurs are intentionally transparent, but every actual
+  // conversational record must lead to this one terminal message ID.
+  const parentById=new Map();for(const entry of chain)if(entry.id&&!parentById.has(entry.id))parentById.set(entry.id,entry.parent);
+  const ancestors=new Set();for(let id=terminal.id;id&&!ancestors.has(id);id=parentById.get(id))ancestors.add(id);
+  const conversational=entry=>entry.row?.isMeta!==true&&entry.row?.isCompactSummary!==true&&
+    (entry.role==='assistant'||(entry.role==='user'&&!transparentUser(entry.row)));
+  if(chain.some(entry=>conversational(entry)&&!ancestors.has(entry.id))) return null;
+  if(!terminal||pending.size) return null;
+  if(chain.some(x=>x.index>terminal.index&&x.role==='assistant')) return null;
+  const text=transcriptText(terminal.row).trim();
+  if(terminal.row?.isApiErrorMessage===true) return null;
+  if(terminalSynthetic(terminal.row)) return {closedWithoutReply:true,terminal};
+  if(String(terminal.row?.model || terminal.row?.message?.model || '').toLowerCase()==='<synthetic>') return null;
+  if(!text||Buffer.byteLength(text)>maxReplyBytes) return null;
+  return {reply:{body:text,turnId:receipt.operationId,itemIds:[terminal.id]},terminal};
+}
+
+async function readCanonicalTranscript(input, configDirectory) {
+  const projects=join(configDirectory,'projects'); let entries;
+  try { entries=await readdir(projects,{withFileTypes:true}); } catch { return null; }
+  const candidates=[];
+  for(const entry of entries){if(!entry.isDirectory())continue;const path=join(projects,entry.name,input.nativeId+'.jsonl');try{
+    const info=await stat(path);if(!info.isFile())continue;
+    const rows=[];let verified=false,anchored=false,roots=0,bytes=0;
+    const reader=createInterface({input:createReadStream(path,{encoding:'utf8'}),crlfDelay:Infinity});
+    for await(const line of reader){if(Buffer.byteLength(line)>4_000_000){reader.close();verified=false;break;}try{const row=JSON.parse(line);const exact=String(row.sessionId||row.session_id||'')===String(input.nativeId)&&normalize(row.cwd)===normalize(input.cwd);verified ||= exact;const root=exact&&transcriptId(row)===input.requestId&&transcriptRole(row)==='user'&&transcriptText(row)===input.prompt;if(root){roots++;anchored=true;}if(anchored){bytes+=Buffer.byteLength(line);if(bytes>64_000_000||rows.length>=100_000){reader.close();verified=false;break;}rows.push(row);}}catch{}}
+    if(verified&&roots===1)candidates.push(rows);
+  }catch{}}
+  return candidates.length===1?candidates[0]:null;
+}
 
 /** Only reads existing transcripts. A directory name or a caller-supplied UUID is not verification. */
 export async function verifyClaudeTranscript(input, configDirectory) {
@@ -149,6 +234,16 @@ export function createClaudeSessionAdapter({
   const guard = ownershipGuard || createClaudeOwnershipGuard({configDirectory,processInspector});
   const dreyPeer = dreyPeerTransport || createDreyPeerTransport({configDirectory});
   const jobs = new Map();
+  const transcriptMisses = new Map();
+  const transcriptBackoff = operationId => {
+    const now=Date.now(),until=transcriptMisses.get(operationId)||0;
+    if(until>now)return true;
+    transcriptMisses.delete(operationId);return false;
+  };
+  const rememberTranscriptMiss = operationId => {
+    transcriptMisses.set(operationId,Date.now()+60000);
+    if(transcriptMisses.size>128)transcriptMisses.delete(transcriptMisses.keys().next().value);
+  };
   const journalPath = operation => {
     if (!uuid.test(operation || '')) throw Error('invalid direct operation ID');
     return join(journalRoot,operation + '.json');
@@ -263,7 +358,7 @@ export function createClaudeSessionAdapter({
     if (journal.method === 'drey-peer' && journal.status !== 'not_recorded') {
       return observeDreyPeer(journal,prompt);
     }
-    if (journal.status === 'completed' && journal.closeCode === 0 && journal.confirmedSessionId === nativeId(session) &&
+    if (journal.status === 'completed' && (journal.closeCode === 0 || typeof journal.transcript?.terminalId === 'string') && journal.confirmedSessionId === nativeId(session) &&
         journal.reply?.body?.trim()) {
       // A coordinator may die between saving the closed result and releasing its lease.
       // Reap only a proven completed operation whose recorded owner and child both exited.
@@ -273,6 +368,10 @@ export function createClaudeSessionAdapter({
         });
       } catch {} // Unverifiable ownership remains held; never turn it into permission to resend.
       return {ok:true,stage:'reply',receipt:journal.receipt,reply:journal.reply};
+    }
+    if (journal.status === 'closed_without_reply' && journal.terminalTurnId === receipt.operationId && journal.child?.pid && journal.child?.start) {
+      try { await leases.reconcileCompleted?.(nativeId(session).toLowerCase(),{token:receipt.leaseToken,operationId:receipt.operationId,child:journal.child}); } catch {}
+      return transcriptClosedWithoutReply(journal.receipt,'원래 Claude 턴이 응답 없이 종료된 것을 확인했어. 같은 요청은 다시 보내지 않아.');
     }
     if (journal.status === 'not_recorded') return {ok:false,notRecorded:true,receipt:journal.receipt,reason:journal.reason || 'Claude 입력 전에 실행이 중단됐어.'};
     if (['accepted','running'].includes(journal.status)) {
@@ -288,9 +387,30 @@ export function createClaudeSessionAdapter({
         return {ok:true,stage:journal.status === 'running' ? 'turn_started' : 'input_accepted',receipt:journal.receipt};
       }
       let actual;
-      try { actual = await processInspector.inspect(journal.child?.pid); } catch {}
+      try { actual = await processInspector.inspect(journal.child?.pid); } catch { actual=undefined; }
       if (actual && String(actual.start) === String(journal.child?.start))
         return {ok:true,stage:journal.status === 'running' ? 'turn_started' : 'input_accepted',receipt:journal.receipt};
+      // The original coordinator is gone and its attested child is definitively absent.
+      // Read only the canonical transcript and accept only a unique, exact turn proof.
+      if (actual === null && Number.isInteger(Number(journal.child?.pid)) && Number(journal.child.pid)>0 && typeof journal.child?.start === 'string' && journal.child.start) {
+        if(transcriptBackoff(receipt.operationId)) return refusal('journal_result_unknown',{receipt:journal.receipt,stage:'unknown'});
+        const rows=await readCanonicalTranscript({nativeId:nativeId(session),cwd:session.cwd,requestId,prompt},configDirectory);
+        const recovered=recoverClaudeTranscriptTurn(rows,{nativeId:nativeId(session),cwd:session.cwd,prompt,requestId,receipt:journal.receipt,maxReplyBytes});
+        if (recovered) {
+          transcriptMisses.delete(receipt.operationId);
+          const release=async()=>{try{await leases.reconcileCompleted?.(nativeId(session).toLowerCase(),{token:receipt.leaseToken,operationId:receipt.operationId,child:journal.child});}catch{}};
+          if (recovered.closedWithoutReply) {
+            await atomicJson(journalPath(receipt.operationId),{...journal,status:'closed_without_reply',terminalTurnId:receipt.operationId,transcript:{terminalId:recovered.terminal.id},updatedAt:new Date().toISOString()});
+            await release();
+            return transcriptClosedWithoutReply(journal.receipt,'원래 Claude 턴이 응답 없이 종료된 것을 확인했어. 같은 요청은 다시 보내지 않아.');
+          }
+          const next={...journal,status:'completed',confirmedSessionId:nativeId(session),reply:recovered.reply,transcript:{terminalId:recovered.terminal.id},updatedAt:new Date().toISOString()};
+          await atomicJson(journalPath(receipt.operationId),next);
+          await release();
+          return {ok:true,stage:'reply',receipt:journal.receipt,reply:recovered.reply};
+        }
+        rememberTranscriptMiss(receipt.operationId);
+      }
     }
     return refusal('journal_result_unknown',{receipt:journal.receipt,stage:'unknown'});
   }
