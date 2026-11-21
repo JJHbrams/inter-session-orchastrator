@@ -11,7 +11,7 @@ const messages = {
 };
 const deny = reasonCode => ({approved:false, reasonCode, message:messages[reasonCode]});
 
-// A decision is valid only while the same Claude subprocess is waiting for it.
+// A decision is valid only while the requesting provider process is waiting for it.
 // Never persist tool arguments or revive a pending approval after a restart.
 export class ParticipantPermissions {
   constructor(resolveDelivery, {timeoutMs = 10 * 60_000} = {}) {
@@ -72,19 +72,23 @@ export class ParticipantPermissions {
   }
 }
 
-export function permissionOwner(store, {requestId, operationId, sessionId}) {
+export function permissionOwner(store, {requestId, operationId, sessionId, provider='claude'}) {
+  if (provider!=='claude' && provider!=='codex') return null;
   const row = store.db.prepare(`
     SELECT d.id, mb.room_id AS roomId, s.id AS sessionId, s.cwd
     FROM participant_dispatches p JOIN deliveries d ON d.id=p.delivery_id
     JOIN memberships mb ON mb.id=d.membership_id JOIN sessions s ON s.id=mb.session_id
     JOIN bindings b ON b.id=d.binding_id JOIN writers w ON w.session_id=s.id
     JOIN attempts a ON a.id=p.attempt_id AND a.delivery_id=d.id AND a.fence=w.fence
-    WHERE p.host_request_id=? AND s.native_id=? AND s.provider='claude'
+    WHERE p.host_request_id=? AND s.native_id=? AND s.provider=?
       AND json_extract(p.receipt_json,'$.operationId')=?
-      AND json_extract(b.capabilities,'$.transport')='claude-direct'
-      AND json_extract(b.capabilities,'$.automaticInput')=1
+      AND json_extract(b.capabilities,'$.transport')=?
+      AND json_extract(p.receipt_json,'$.transport')=json_extract(b.capabilities,'$.transport')
+      AND CASE WHEN s.provider='codex'
+        THEN COALESCE(mb.automatic_input,json_extract(b.capabilities,'$.automaticInput'))
+        ELSE json_extract(b.capabilities,'$.automaticInput') END=1
       AND w.unresolved_delivery_id=d.id AND d.state IN ('submitting','accepted','running')
-  `).get(requestId, sessionId, operationId);
+  `).get(requestId, sessionId, provider, operationId, provider+'-direct');
   if (!row) return null;
   try { store.dispatchEligibility(row.id); } catch { return null; }
   return row;

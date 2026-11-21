@@ -18,6 +18,8 @@ import {participantInstructions} from '../../packages/contracts/participant-inst
 import { discover, readOutput, createOrcaParticipantAdapter } from '../../adapters/orca/index.js';
 import { createOrcaNativeChatAdapter } from '../../adapters/orca/native-chat.js';
 import { createClaudeSessionAdapter } from '../../adapters/claude/direct-session.js';
+import {createCodexSessionAdapter} from '../../adapters/codex/direct-session.js';
+import {codexCwdKey} from '../../adapters/codex/thread-identity.js';
 import { createChairRunner } from '../../adapters/chair/index.js';
 import { getChairOptions } from '../../adapters/chair/options.js';
 import { normalizeChairSettings } from '../../packages/contracts/chair-settings.js';
@@ -25,6 +27,7 @@ import {ParticipantSettings} from './participant-settings.js';
 import {ParticipantMetadataObserver} from './participant-metadata.js';
 import {SessionCreationService} from './session-creation.js';
 import {createOrcaSessionCreateAdapter} from '../../adapters/orca/session-create.js';
+import {createCodexSessionLauncher,isCodexCreate} from '../../adapters/codex/session-create.js';
 import {createNativeModelSettings} from '../../adapters/orca/model-settings.js';
 import {createReferenceService} from './references.js';
 import {AppUpdates} from './app-updates.js';
@@ -33,7 +36,7 @@ const sourceRoot=resolve(import.meta.dirname,'../..');
 /** Each runtime owns its routes, stores and authentication state. Importing performs no I/O. */
 function createCoordinator(options={}){
 let root=sourceRoot,staticRoot=join(root,'apps','desktop'),port=4318,host='127.0.0.1',dbPath,resourceRoot=root,workspaceRoot=root;
-let store,chairs,participants,knowledge,debates,participantSettings,history,references,nativeChatAdapter,directAdapter,metadataObserver,officeObserver,creations,server,secret,csrf,cookieName,updates;
+let store,chairs,participants,knowledge,debates,participantSettings,history,references,nativeChatAdapter,directAdapter,codexDirectAdapter,metadataObserver,officeObserver,creations,server,secret,csrf,cookieName,updates;
 let appVersion=null, permissions;
 function approvalHost(req) {
  const supplied=req.headers['x-rooms-approval-token'];
@@ -50,9 +53,10 @@ async function body(req,limit=262144){const chunks=[];let size=0;for await(const
 function fail(res,e){const status=['CONFLICT','ACTIVE_CHILD_ROOMS','PROVIDER_IMMUTABLE'].includes(e.code)?409:400,data={error:e.message||'invalid request'};if(e.code)data.code=e.code;if(Number.isInteger(e.activeChildCount))data.activeChildCount=e.activeChildCount;json(res,status,data);}
 function nativeChatBinding(binding){try{return JSON.parse(binding?.capabilities||'{}').transport==='orca-native-chat';}catch{return false;}}
 function claudeDirectBinding(binding){try{return JSON.parse(binding?.capabilities||'{}').transport==='claude-direct';}catch{return false;}}
-function participantAdapterRouter(terminal,native,direct){
- const directBinding=binding=>claudeDirectBinding(binding)?{...binding,nativeId:binding.native_id}:binding;
- const adapter=binding=>claudeDirectBinding(binding)?direct:nativeChatBinding(binding)?native:terminal;
+function codexDirectBinding(binding){try{return JSON.parse(binding?.capabilities||'{}').transport==='codex-direct';}catch{return false;}}
+function participantAdapterRouter(terminal,native,direct,codex){
+ const directBinding=binding=>(claudeDirectBinding(binding)||codexDirectBinding(binding))?{...binding,nativeId:binding.native_id}:binding;
+ const adapter=binding=>codexDirectBinding(binding)?codex:claudeDirectBinding(binding)?direct:nativeChatBinding(binding)?native:terminal;
  return {
   preflight(binding,session,options={}){return adapter(binding).preflight(directBinding(binding),session,options);},
   send(binding,session,prompt,requestId,options={}){return adapter(binding).send(directBinding(binding),session,prompt,requestId,options);},
@@ -102,12 +106,18 @@ async function api(req,res,url){try { if(!localHost(req))return json(res,403,{er
  } if(req.method==='GET'&&url.pathname==='/api/sessions/catalog'){
  const registered=store.db.prepare('SELECT s.*,b.handle,b.incarnation,b.mode,b.ownership,b.verified_at,b.capabilities FROM sessions s JOIN bindings b ON b.session_id=s.id AND b.active=1').all();
  const catalog=await (options.sessionCatalog||listSessions)({query:url.searchParams.get('query')||'',provider:url.searchParams.get('provider')||'',includeInternal:url.searchParams.get('includeInternal')==='1',registeredSessionIds:registered.filter(s=>s.ownership!=='owned').map(s=>s.native_id)});
- const selectedProvider=url.searchParams.get('provider')||undefined;
- const needsNative=selectedProvider==='codex'||!selectedProvider&&registered.some(session=>session.provider==='codex'); const native=needsNative?await discoverNativeChats({provider:'codex'}):{sessions:[],errors:[]};
- const norm=p=>String(p||'').replaceAll('\\','/').replace(/^\/\/\?\/([a-z]:\/)/i,'$1').replace(/^\/\/\?\/UNC\//i,'//').replace(/\/+$/,'').toLowerCase();
- const terminalSessions=catalog.sessions.map(item=>{const exact=registered.filter(s=>s.provider===item.provider&&s.native_id===item.sessionId&&norm(s.cwd)===norm(item.cwd));const bound=exact.length===1?exact[0]:null;return {...item,nativeTitle:item.title,title:bound?.alias?bound.alias+' · '+(bound.display_name||item.title):item.title,nativeId:item.sessionId,host:bound?.host||'orca/local',profile:bound?.profile||'default',modelSettings:bound?store.participantModelState(bound.id,bound.incarnation):null,registeredSessionId:bound?.id||null,handle:bound?.handle||null,incarnation:bound?.incarnation||null,live:!!(bound?.handle&&bound?.incarnation),automaticInput:!!(bound?.verified_at&&bound?.handle&&bound?.incarnation),blockedReason:bound?.handle?null:'이력 목록이야. 실행 중인 세션과 연결하려면 원래 세션의 정확한 연결을 확인해줘.'};});
- const query=(url.searchParams.get('query')||'').trim().toLowerCase(),nativeSessions=(native.sessions||[]).filter(item=>item.provider!=='claude').map(item=>{const prior=terminalSessions.find(existing=>existing.provider===item.provider&&existing.nativeId===item.nativeId&&norm(existing.cwd)===norm(item.cwd));return {...item,title:item.title||prior?.title||item.nativeId,nativeTitle:item.title||prior?.nativeTitle||item.nativeId,live:true};}).filter(item=>!query||[item.title,item.nativeId,item.cwd,item.provider].some(value=>String(value||'').toLowerCase().includes(query))),nativeKeys=new Set(nativeSessions.map(item=>`${item.provider}\u0000${item.nativeId}\u0000${norm(item.cwd)}`));
- return json(res,200,{...catalog,sessions:[...terminalSessions.filter(item=>!nativeKeys.has(`${item.provider}\u0000${item.nativeId}\u0000${norm(item.cwd)}`)),...nativeSessions],errors:[...(catalog.errors||[]),...(native.errors||[])]});
+ const sessions=catalog.sessions.map(item=>{
+   const key=codexCwdKey(item.cwd);
+   const exact=key?registered.filter(s=>s.provider===item.provider&&s.native_id===item.sessionId&&codexCwdKey(s.cwd)===key):[];
+   const bound=exact.length===1?exact[0]:null;
+   return {...item,nativeTitle:item.title,title:bound?.alias?bound.alias+' · '+(bound.display_name||item.title):item.title,
+     nativeId:item.sessionId,host:bound?.host||(item.provider==='codex'?'codex/local':'claude/local'),profile:bound?.profile||'default',
+     modelSettings:bound?store.participantModelState(bound.id,bound.incarnation):null,registeredSessionId:bound?.id||null,
+     handle:bound?.handle||null,incarnation:bound?.incarnation||null,live:!!(bound?.verified_at&&bound?.handle&&bound?.incarnation),
+     automaticInput:!!(bound?.verified_at&&JSON.parse(bound.capabilities||'{}').automaticInput),
+     blockedReason:item.cwd?null:'원래 대화의 작업 폴더를 확인해 줘.'};
+ });
+ return json(res,200,{...catalog,sessions});
  } if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/office$/)){if(req.headers.origin&&req.headers.origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed',code:'ORIGIN_INVALID'});const roomId=url.pathname.split('/')[3];return json(res,200,await officeObserver.observe(store.room(roomId)));} if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/workspace$/))return json(res,200,workspaceInfo(store,url.pathname.split('/')[3])); if(req.method==='GET'&&url.pathname.startsWith('/api/rooms/')){const roomId=url.pathname.split('/')[3];observeCreations(roomId);return json(res,200,{...metadataObserver.decorate(store.room(roomId)),sessionCreations:creations.forRoom(roomId),pendingPermissions:approvalHost(req)?permissions.forRoom(roomId):[],agendas:debates.list(roomId).agendas});} if(req.method==='GET'&&url.pathname==='/api/discovery'){const terminal=await (options.discoverSessions||discover)(),native=await discoverNativeChats();return json(res,200,{...terminal,sessions:[...(terminal.sessions||[]),...(native.sessions||[])],errors:[...(terminal.errors||[]),...(native.errors||[])]});} if(req.headers.origin&&req.headers.origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed',code:'ORIGIN_INVALID'}); if(!mutation(req))return json(res,403,{error:'CSRF validation failed',code:'CSRF_INVALID'});
  const upload=url.pathname.match(/^\/api\/rooms\/([^/]+)\/attachments$/);
  const b=await body(req,req.method==='POST'&&upload?15*1024*1024:262144);
@@ -123,7 +133,7 @@ async function api(req,res,url){try { if(!localHost(req))return json(res,403,{er
    if(!permissions.decide(decisionRoute[1],decisionRoute[2],b.allow))return json(res,409,{error:'이 승인 요청은 만료되었거나 처리할 수 없어.'});
    return json(res,200,{ok:true});
  }
- const startsExternal=/^\/api\/(?:chair\/|sessions\/native-chat$|rooms\/[^/]+\/(?:sessions\/[^/]+\/metadata$|sessions\/create$|session-creations\/[^/]+\/reconcile$|sessions\/[^/]+\/settings\/|deliveries\/[^/]+\/retry$|chair(?:\/reconcile)?$))/;
+ const startsExternal=/^\/api\/(?:chair\/|sessions\/(?:native-chat|codex-direct|claude-direct)$|rooms\/[^/]+\/(?:sessions\/[^/]+\/metadata$|sessions\/create$|session-creations\/[^/]+\/reconcile$|sessions\/[^/]+\/settings\/|deliveries\/[^/]+\/retry$|chair(?:\/reconcile)?$))/;
  if(updates?.fence&&startsExternal.test(url.pathname))throw Object.assign(Error('Update preparation is in progress'),{code:'UPDATE_BUSY'});
  const creationRoute=url.pathname.match(/^\/api\/rooms\/([^/]+)\/sessions\/create$/);
  if(req.method==='POST'&&creationRoute){if(updates?.fence)throw Object.assign(Error('Update preparation is in progress'),{code:'UPDATE_BUSY'});const roomId=creationRoute[1],result=creations.create(roomId,b);track(Promise.resolve(result).then(created=>{if(created?.sessionId)metadataObserver.observe(created.sessionId,{force:true});}));const created=creations.forRoom(roomId).find(item=>item.requestKey===String(b.requestKey||'').trim());return json(res,created?.status==='ready'?201:202,created);}
@@ -146,7 +156,14 @@ async function api(req,res,url){try { if(!localHost(req))return json(res,403,{er
  if(req.method==='POST'&&url.pathname.match(/^\/api\/channels\/[^/]+\/rename$/))return json(res,200,store.renameChannel(url.pathname.split('/')[3],b.name)); if(req.method==='POST'&&url.pathname.match(/^\/api\/channels\/[^/]+\/(archive|restore)$/)){const bits=url.pathname.split('/'),channel=bits[3];return json(res,200,bits[4]==='archive'?store.archiveChannel(channel):store.restoreChannel(channel));} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/rename$/))return json(res,200,store.renameRoom(url.pathname.split('/')[3],b.name)); if(req.method==='POST'&&url.pathname==='/api/channels')return json(res,201,store.createChannel(b.name)); if(req.method==='POST'&&url.pathname==='/api/rooms')return json(res,201,store.createRoom(b.name,b.channelId||null,validateWorkspace(b.cwd||workspaceRoot))); if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/limits$/)){store.limits(url.pathname.split('/')[3],b.requestBudget,b.roundBudget);return json(res,200,{ok:true});} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/role$/)){store.role(url.pathname.split('/')[3],b.sessionId,b.role);return json(res,200,{ok:true});} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/(archive|restore|pause|resume)$/)){const bits=url.pathname.split('/'),action=bits[4];if(action==='archive')store.archiveRoom(bits[3]);else if(action==='restore')return json(res,200,store.restoreRoom(bits[3]));else store.pause(bits[3],action==='pause');return json(res,200,{ok:true});} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/decisions\/[^/]+\/confirm$/)){store.confirmDecision(url.pathname.split('/')[3],url.pathname.split('/')[5]);return json(res,200,{ok:true});}
  if(req.method==='POST'&&url.pathname==='/api/sessions/native-chat'){const verified=await nativeChatAdapter.verify({provider:b.provider,nativeId:b.nativeId,cwd:b.cwd,handle:b.handle||null,incarnation:b.incarnation||null});if(!verified?.verified)throw Error(verified?.reason||verified?.reasonCode||'native chat verification failed');verified.capabilities={...verified.capabilities,automaticInput:b.automaticInput===true};const registered=store.registerSession(verified);metadataObserver.observe(registered.session.id,{force:true});return json(res,201,registered);}
  if(req.method==='POST'&&url.pathname==='/api/sessions/claude-direct'){if(b.provider!=='claude')throw Error('Claude direct invitations require a Claude session ID');const verified=await directAdapter.verify({provider:b.provider,nativeId:b.nativeId,cwd:b.cwd,host:b.host,profile:b.profile});if(!verified?.verified)throw Error(verified?.reason||verified?.reasonCode||'Claude direct verification failed');const registered=store.migrateClaudeDirect(verified,{automaticInput:b.automaticInput===true});return json(res,201,registered);}
- if(req.method==='POST'&&url.pathname==='/api/sessions'){if(b.capabilities?.transport==='orca-native-chat')throw Error('native chat invitations must use /api/sessions/native-chat');if(b.capabilities?.transport==='claude-direct')throw Error('Claude direct invitations must use /api/sessions/claude-direct');return json(res,201,store.registerSession(b));} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/join$/)){const member=store.join(url.pathname.split('/')[3],b.sessionId,b.readOnly!==false);const binding=store.db.prepare('SELECT capabilities FROM bindings WHERE session_id=? AND active=1').get(b.sessionId);if(!claudeDirectBinding(binding))metadataObserver.observe(b.sessionId,{force:true});return json(res,201,member);} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/leave$/)){store.leave(url.pathname.split('/')[3],b.sessionId);return json(res,200,{ok:true});} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/provision$/)){const token=randomBytes(24).toString('base64url');store.provision(url.pathname.split('/')[3],b.sessionId,tokenHash(token));return json(res,201,{token,config:{url:`http://${host}:${port}`,token},warning:'Save this private config only for the selected participant.'});} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/messages\/[^/]+\/reactions$/)){const bits=url.pathname.split('/');return json(res,200,store.setReaction(bits[3],bits[5],b.emoji,b.active));} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/messages$/))return json(res,201,store.post({roomId:url.pathname.split('/')[3],body:b.body,attachmentIds:b.attachmentIds||[],kind:b.kind,targets:b.targets||[],routingMode:b.routingMode||null,requestKey:b.requestKey||null,replyTo:b.replyTo||null,expectedTurnId:b.expectedTurnId||null})); return json(res,404,{error:'not found'});
+ if(req.method==='POST'&&url.pathname==='/api/sessions/codex-direct'){
+   if(b.provider!=='codex')throw Error('Codex direct invitations require a Codex thread ID');
+   if(typeof b.readOnly!=='boolean')throw Error('Codex 초대 권한을 선택해 줘.');
+   const verified=await codexDirectAdapter.verify({provider:b.provider,nativeId:b.nativeId,cwd:b.cwd,host:b.host,profile:b.profile});
+   if(!verified?.verified)throw Error(verified?.reason||'원래 Codex 대화와 작업 폴더를 확인할 수 없어.');
+   return json(res,201,store.migrateCodexDirect(b.roomId,verified,{readOnly:b.readOnly,automaticInput:!b.readOnly&&b.automaticInput===true}));
+ }
+ if(req.method==='POST'&&url.pathname==='/api/sessions'){if(b.capabilities?.transport==='orca-native-chat')throw Error('native chat invitations must use /api/sessions/native-chat');if(b.capabilities?.transport==='codex-direct')throw Error('Codex direct invitations must use /api/sessions/codex-direct');if(b.capabilities?.transport==='claude-direct')throw Error('Claude direct invitations must use /api/sessions/claude-direct');return json(res,201,store.registerSession(b));} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/join$/)){const member=store.join(url.pathname.split('/')[3],b.sessionId,b.readOnly!==false);const binding=store.db.prepare('SELECT capabilities FROM bindings WHERE session_id=? AND active=1').get(b.sessionId);if(!claudeDirectBinding(binding)&&!codexDirectBinding(binding))metadataObserver.observe(b.sessionId,{force:true});return json(res,201,member);} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/leave$/)){store.leave(url.pathname.split('/')[3],b.sessionId);return json(res,200,{ok:true});} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/provision$/)){const token=randomBytes(24).toString('base64url');store.provision(url.pathname.split('/')[3],b.sessionId,tokenHash(token));return json(res,201,{token,config:{url:`http://${host}:${port}`,token},warning:'Save this private config only for the selected participant.'});} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/messages\/[^/]+\/reactions$/)){const bits=url.pathname.split('/');return json(res,200,store.setReaction(bits[3],bits[5],b.emoji,b.active));} if(req.method==='POST'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/messages$/))return json(res,201,store.post({roomId:url.pathname.split('/')[3],body:b.body,attachmentIds:b.attachmentIds||[],kind:b.kind,targets:b.targets||[],routingMode:b.routingMode||null,requestKey:b.requestKey||null,replyTo:b.replyTo||null,expectedTurnId:b.expectedTurnId||null})); return json(res,404,{error:'not found'});
  }catch(e){fail(res,e)}}
 async function staticFile(req,res,path){
  const brandTypes={'/assets/brand/session-rooms.svg':'image/svg+xml','/assets/brand/session-rooms.ico':'image/x-icon',...Object.fromEntries([16,24,32,48,64,128,180,192,256,512].map(size=>[`/assets/brand/session-rooms-${size}.png`,'image/png']))};
@@ -172,17 +189,27 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
  const log=options.log||console;
  const track=p=>{const task=Promise.resolve(p).catch(e=>{if(!closing)log.error?.(e.message||e)});pending.add(task);task.finally(()=>pending.delete(task));return task};
  const creationObservedAt=new Map();
- const migrateClaudeParticipants=async()=>{for(const row of store.db.prepare(`SELECT s.*,b.id binding_id,b.ownership,b.capabilities,b.verified_at,m.read_only,m.role
-   FROM sessions s JOIN bindings b ON b.session_id=s.id AND b.active=1 JOIN memberships m ON m.session_id=s.id AND m.left_at IS NULL
-   WHERE s.provider='claude' AND b.ownership='borrowed' AND b.verified_at IS NOT NULL AND m.read_only=0 AND m.role<>'chair'`).all()){
-   if(claudeDirectBinding(row))continue;
-   try{const verified=await directAdapter.verify({provider:'claude',nativeId:row.native_id,cwd:row.cwd,host:row.host,profile:row.profile});if(verified?.verified)store.migrateClaudeDirect(verified,{automaticInput:JSON.parse(row.capabilities||'{}').automaticInput===true});}catch{};
-  }};
+ const migrateDirectParticipants=async()=>{
+   const rows=store.db.prepare(`SELECT DISTINCT s.*,b.ownership,b.capabilities,m.room_id FROM sessions s
+     JOIN bindings b ON b.session_id=s.id AND b.active=1 JOIN memberships m ON m.session_id=s.id AND m.left_at IS NULL
+     WHERE (s.provider='claude' AND b.ownership='borrowed' OR s.provider='codex' AND b.ownership IN ('borrowed','owned'))
+       AND b.verified_at IS NOT NULL AND m.read_only=0 AND m.role<>'chair'`).all();
+   for(const row of rows){
+     if(claudeDirectBinding(row)||codexDirectBinding(row))continue;
+     const codex=row.provider==='codex';
+     try{
+       const verified=await (codex?codexDirectAdapter:directAdapter).verify({provider:row.provider,nativeId:row.native_id,cwd:row.cwd,host:row.host,profile:row.profile});
+       if(!verified?.verified)continue;
+       const settings={automaticInput:JSON.parse(row.capabilities||'{}').automaticInput===true};
+       if(codex)store.migrateCodexDirect(row.room_id,verified,settings);else store.migrateClaudeDirect(verified,settings);
+     }catch{} // Launched deliveries keep their original binding until reconciliation.
+   }
+ };
  const observeCreations=roomId=>{for(const created of creations.forRoom(roomId)){if(created.status!=='pending'||!created.handle||Date.now()-(creationObservedAt.get(created.id)||0)<3000)continue;creationObservedAt.set(created.id,Date.now());track(creations.observePending(roomId,created.id).then(value=>{if(value?.sessionId)metadataObserver.observe(value.sessionId,{force:true});}));}};
  const tick=()=>{
   try{const revision=JSON.stringify({knowledge:knowledge.db.prepare('SELECT revision FROM knowledge_clock WHERE id=1').get().revision,changes:store.db.prepare('PRAGMA data_version').get(),events:store.db.prepare('SELECT count(*) n FROM events').get().n,messages:store.db.prepare('SELECT count(*) n FROM messages').get().n,reactions:store.db.prepare('SELECT count(*) n FROM reactions').get().n});if(revision!==tick.revision){knowledge.exportAll(knowledge.getSettings().storageRoot);tick.revision=revision}}
   catch(e){log.error?.('Knowledge export failed: '+e.message)}
-  if(!updates?.fence)track(migrateClaudeParticipants().then(()=>participants.tick()));
+  if(!updates?.fence)track(migrateDirectParticipants().then(()=>participants.tick()));
   if(updateScheduling)track(updates.tick());
   for(const room of store.rooms()){
    if(!updates?.fence){observeCreations(room.id);track(debates.tick(room.id)); if(store.chair(room.id)?.status==='ready')track(chairs.tick(room.id));}
@@ -222,11 +249,27 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
      nativeChatAdapter=options.nativeChatAdapter||createOrcaNativeChatAdapter();
      permissions=new ParticipantPermissions(request=>permissionOwner(store,request));
      directAdapter=options.directAdapter||createClaudeSessionAdapter({requestPermission:options.approvalToken?request=>permissions.request(request):null});
+     codexDirectAdapter=options.codexDirectAdapter||createCodexSessionAdapter({requestPermission:options.approvalToken?request=>permissions.request({...request,provider:'codex'}):null});
      metadataObserver=new ParticipantMetadataObserver(store,{adapter:options.metadataAdapter||nativeChatAdapter,track});
      officeObserver=options.officeObserver||new OfficeObserver({officeRoots:options.officeRoots,clock:options.officeClock});
-     const observeCreated=async({provider,cwd,handle})=>{if(!handle)return null;const found=await nativeChatAdapter.discover({provider,cwd,handle,timeoutMs:750});const exact=(found.sessions||[]).filter(item=>item.provider===provider&&item.handle===handle&&item.cwd===cwd&&item.verified&&item.nativeId);return exact.length===1?exact[0]:null;};
-     creations=new SessionCreationService(store,{launcher:options.sessionLauncher||createOrcaSessionCreateAdapter({observe:observeCreated}),observe:observeCreated});
-     participants=new ParticipantDispatcher(store,{adapter:participantAdapterRouter(options.participantAdapter||createOrcaParticipantAdapter(),nativeChatAdapter,directAdapter),privateDir,baseUrl:''});
+     const codexLauncher=options.codexSessionLauncher||createCodexSessionLauncher();
+     const observeCreated=async input=>{
+       if(isCodexCreate(input.operationId))return codexLauncher.observe(input);
+       const {provider,cwd,handle}=input;
+       if(!handle)return null;
+       const found=await nativeChatAdapter.discover({provider,cwd,handle,timeoutMs:750});
+       const exact=(found.sessions||[]).filter(item=>item.provider===provider&&item.handle===handle&&item.cwd===cwd&&item.verified&&item.nativeId);
+       return exact.length===1?exact[0]:null;
+     };
+     const orcaLauncher=createOrcaSessionCreateAdapter({observe:observeCreated});
+     const creationRoute=input=>isCodexCreate(input.operationId)?codexLauncher:orcaLauncher;
+     const launcher=options.sessionLauncher||{
+       createOperationId:provider=>(provider==='codex'?codexLauncher:orcaLauncher).createOperationId(),
+       launch:input=>creationRoute(input).launch(input),
+       reconcile:input=>creationRoute(input).reconcile(input)
+     };
+     creations=new SessionCreationService(store,{launcher,observe:observeCreated});
+     participants=new ParticipantDispatcher(store,{adapter:participantAdapterRouter(options.participantAdapter||createOrcaParticipantAdapter(),nativeChatAdapter,directAdapter,codexDirectAdapter),privateDir,baseUrl:''});
      participantSettings=new ParticipantSettings(store,{adapter:options.settingsAdapter||createNativeModelSettings()});
      const activeUpdateOperations=()=>!!updates?.fence||!!chairs?.busy?.size||!!store.db.prepare("SELECT 1 FROM deliveries WHERE state NOT IN ('completed','cancelled','blocked','failed') LIMIT 1").get()||!!store.db.prepare("SELECT 1 FROM session_creations WHERE status IN ('pending','unknown') LIMIT 1").get()||!!store.db.prepare("SELECT 1 FROM chair_runs WHERE status NOT IN ('completed','failed','cancelled') LIMIT 1").get()||!!store.db.prepare("SELECT 1 FROM session_controls WHERE status='active' LIMIT 1").get();
      updates=options.updatesService||new AppUpdates({profileDir:dirname(dbPath),currentVersion:appVersion||'0.0.0',fetcher:options.updateFetch,now:options.updateNow,desktopHost:options.desktopHost===true,activeOperations:activeUpdateOperations});await updates.load?.();
@@ -241,14 +284,14 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
    try{return await startPromise}finally{startPromise=null}
   },
   info(){if(started)actualKnowledgeRoot=knowledge.getSettings().storageRoot;return {host,port,baseUrl:`http://${host}:${port}/`,dbPath,privateDir,knowledgeRoot:actualKnowledgeRoot}},
-  async tick(){if(!started)throw Error('Coordinator is not started');await migrateClaudeParticipants();return participants.tick();},
+  async tick(){if(!started)throw Error('Coordinator is not started');await migrateDirectParticipants();return participants.tick();},
   get server(){return server},get store(){return store},get participants(){return participants},get knowledge(){return knowledge},get debates(){return debates},get updates(){return updates},
   async close({timeoutMs=5000}={}){
    if(startPromise)try{await startPromise}catch{return}
    if(closePromise)return closePromise;
    if(!started)return;
    closePromise=(async()=>{
-    closing=true;permissions?.close();metadataObserver?.close();await officeObserver?.close();await updates?.close();if(timer)clearInterval(timer);timer=null;
+    closing=true;permissions?.close();await codexDirectAdapter?.close?.();metadataObserver?.close();await officeObserver?.close();await updates?.close();if(timer)clearInterval(timer);timer=null;
     const stopped=server.listening?new Promise((ok,fail)=>server.close(e=>e?fail(e):ok())):Promise.resolve();
     const deadline=Date.now()+timeoutMs;
     while(pending.size&&Date.now()<deadline)await Promise.race([Promise.allSettled([...pending]),new Promise(r=>setTimeout(r,25))]);

@@ -1,4 +1,5 @@
-const labels={queued:'요청 대기',claimed:'전달 예약',submitting:'요청 제공 중',accepted:'호스트 접수',running:'생성 중',completed:'응답 회수',unknown:'확인 필요',blocked:'차단',failed:'실패',cancelled:'취소'};
+const labels={queued:'요청 대기',claimed:'전달 예약',submitting:'요청 제공 중',accepted:'호스트 접수 · 실행 확인 중',running:'응답 생성 중',completed:'응답 회수 완료',unknown:'확인 필요',blocked:'차단',failed:'실패',cancelled:'취소'};
+const stateReasons={accepted:'호스트가 요청을 접수했어요. 모델 실행이나 응답 회수는 아직 확인되지 않았어요.',running:'모델 실행을 확인했고 응답을 기다리고 있어요.',completed:'응답을 회수해 토론장에 기록했어요.'};
 
 const reasons={
   draft_exists:'Orca가 입력란의 문구를 감지해 전달을 보류했어요. 현재 연동은 실제 초안과 추천 문구를 구분하지 못해요.',
@@ -26,5 +27,5 @@ export function deliveryReason(value){
 export function deliveryPresentation(delivery){
  const blocked=delivery?.state==='queued'&&!!delivery?.blocked_reason;
  const state=blocked?'blocked':delivery?.state;
- return {state,label:blocked?'전달 차단':(labels[state]||state||'확인 필요'),reason:deliveryReason(delivery?.blocked_reason),blocked};
+ return {state,label:blocked?'전달 차단':(labels[state]||state||'확인 필요'),reason:deliveryReason(delivery?.blocked_reason)||stateReasons[state]||null,blocked,pending:!blocked&&['queued','claimed','submitting','accepted','running'].includes(state)};
 }

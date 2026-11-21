@@ -4,8 +4,14 @@ import {deliveryPresentation} from '../apps/desktop/delivery-status.js';
 
 test('queued delivery with a preflight reason is visibly blocked without changing its scheduler state',()=>{
  const view=deliveryPresentation({state:'queued',blocked_reason:'draft_exists'});
- assert.deepEqual(view,{state:'blocked',label:'전달 차단',reason:'Orca가 입력란의 문구를 감지해 전달을 보류했어요. 현재 연동은 실제 초안과 추천 문구를 구분하지 못해요.',blocked:true});
- assert.deepEqual(deliveryPresentation({state:'queued',blocked_reason:null}),{state:'queued',label:'요청 대기',reason:null,blocked:false});
+ assert.deepEqual(view,{state:'blocked',label:'전달 차단',reason:'Orca가 입력란의 문구를 감지해 전달을 보류했어요. 현재 연동은 실제 초안과 추천 문구를 구분하지 못해요.',blocked:true,pending:false});
+ assert.deepEqual(deliveryPresentation({state:'queued',blocked_reason:null}),{state:'queued',label:'요청 대기',reason:null,blocked:false,pending:true});
+});
+
+test('accepted delivery stays visibly pending and does not claim a completed response',()=>{
+ const accepted=deliveryPresentation({state:'accepted'}),completed=deliveryPresentation({state:'completed'});
+ assert.deepEqual(accepted,{state:'accepted',label:'호스트 접수 · 실행 확인 중',reason:'호스트가 요청을 접수했어요. 모델 실행이나 응답 회수는 아직 확인되지 않았어요.',blocked:false,pending:true});
+ assert.deepEqual(completed,{state:'completed',label:'응답 회수 완료',reason:'응답을 회수해 토론장에 기록했어요.',blocked:false,pending:false});
 });
 
 test('legacy English composer reason remains a Korean blocked explanation',()=>{

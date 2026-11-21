@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { open, readdir, stat } from 'node:fs/promises';
 import { join, basename, dirname } from 'node:path';
+import {defaultCodexHome} from '../codex/thread-identity.js';
 
 const DEFAULT_LIMIT = 80;
 const MAX_LIMIT = 200;
@@ -39,7 +40,7 @@ const catalogSession = ({ provider, sessionId, cwd = null, project = null, title
   provider,
   sessionId,
   nativeId: sessionId,
-  cwd: text(cwd).replace(/^\\\\\?\\([a-z]:\\)/i,'$1').replace(/^\\\\\?\\UNC\\/i,'\\\\') || null,
+  cwd: (typeof cwd==='string'?cwd:'').replace(/^\\\\\?\\([a-z]:\\)/i,'$1').replace(/^\\\\\?\\UNC\\/i,'\\\\') || null,
   project: text(project) || null,
   title: short(title) || 'Untitled session',
   summary: short(summary) || null,
@@ -79,8 +80,8 @@ const explicitIds = ({ registeredSessionIds, explicitlyIncludedSessionIds }) => 
 ].map(text).filter(Boolean));
 
 async function codexSessions(paths, errors, query, includedIds, includeInternal = false) {
-  const dbPath = pathFrom(paths, 'codexDbPath', join(process.env.USERPROFILE || '', '.codex', 'state_5.sqlite'));
-  const indexPath = pathFrom(paths, 'codexIndexPath', join(process.env.USERPROFILE || '', '.codex', 'session_index.jsonl'));
+  const dbPath = pathFrom(paths, 'codexDbPath', join(defaultCodexHome(), 'state_5.sqlite'));
+  const indexPath = pathFrom(paths, 'codexIndexPath', join(defaultCodexHome(), 'session_index.jsonl'));
   const index = new Map();
   try {
     const { content } = await readBounded(indexPath, MAX_INDEX_BYTES);
