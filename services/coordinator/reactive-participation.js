@@ -228,7 +228,7 @@ export class ReactiveParticipation {
   const id=randomUUID();db.prepare('INSERT INTO agenda_calls VALUES(?,?,?,?,?,?,?,?,?)').run(id,a.id,relevance?'relevance':'peer',null,row.message_id,row.id,key,'submitting',iso(this.clock()));return id;
  }
  finishParticipantDelivery(dispatchKey,status){
-  if(!['not_sent','accepted','running','unknown','completed','abstained'].includes(status))throw Error('invalid participant call status');
+  if(!['not_sent','accepted','running','unknown','completed','abstained','failed'].includes(status))throw Error('invalid participant call status');
   this.store.db.prepare("UPDATE agenda_calls SET status=? WHERE dispatch_key=? AND status NOT IN ('completed','abstained','cancelled','failed')").run(status,'participant:'+dispatchKey);
  }
  beforeNativeResume(roomId,messageId,{kind='chair',runId}={}){

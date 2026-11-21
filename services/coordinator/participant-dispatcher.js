@@ -225,12 +225,14 @@ export class ParticipantDispatcher {
       const claudeClosed = claudeDirect(row) && result.reasonCode === 'claude_turn_closed_without_reply' &&
         result.terminalWithoutReply === true && result.terminalTurnId === result.receipt?.operationId;
       if ((codexFailed || claudeClosed) && result.receipt && result.terminalTurnId) {
-        const failure = this.store.terminalNativeFailureFromAdapter(row.id, record.attempt_id, {
-          bindingId: row.binding_id, incarnation: row.incarnation, receipt: result.receipt,
-          terminalTurnId: result.terminalTurnId, reason: result.reason, reasonCode: result.reasonCode
+        return this.store.tx(() => {
+          const failure = this.store.terminalNativeFailureFromAdapter(row.id, record.attempt_id, {
+            bindingId: row.binding_id, incarnation: row.incarnation, receipt: result.receipt,
+            terminalTurnId: result.terminalTurnId, reason: result.reason, reasonCode: result.reasonCode
+          });
+          this.debates?.reactive?.finishParticipantDelivery(record.host_request_id, 'failed');
+          return {deliveryId: row.id, state: failure.state, message: result.reason || 'Native turn failed'};
         });
-        if (!failure.duplicate) this.debates?.reactive?.finishParticipantDelivery(record.host_request_id, 'failed');
-        return {deliveryId: row.id, state: failure.state, message: result.reason || 'Native turn failed'};
       }
       return this.record(row,record,'unknown',result.reason||result.receipt?.correlation||result.reasonCode||'native result requires reconciliation',result.receipt);
     }
@@ -262,12 +264,20 @@ export class ParticipantDispatcher {
   }
 
   record(row, record, status, error = null, receipt = null) {
-    this.debates?.reactive?.finishParticipantDelivery(record.host_request_id,status);
-    this.store.db.prepare('UPDATE participant_dispatches SET status=?,receipt_json=COALESCE(?,receipt_json),error=?,updated_at=? WHERE delivery_id=?').run(status, receipt ? JSON.stringify(receipt) : null, error, now(), record.delivery_id);
-    if (error) this.store.db.prepare("UPDATE deliveries SET blocked_reason=? WHERE id=? AND state NOT IN ('completed','cancelled')").run(error,record.delivery_id);
-    if (status === 'unknown') this.store.db.prepare("UPDATE deliveries SET state='unknown',blocked_reason=? WHERE id=? AND state NOT IN ('completed','cancelled')").run(error || 'host receipt requires reconciliation', record.delivery_id);
-    if(this.debates&&['accepted','running'].includes(status))this.store.db.prepare("UPDATE approval_notices SET status='delivered',delivered_at=COALESCE(delivered_at,?) WHERE request_id=? AND status='queued'").run(now(),row.request_id);
-    return { deliveryId: row.id, state: status, message: error || (status === 'accepted' ? nativeChat(row) ? 'native request accepted; awaiting correlated assistant reply' : 'input accepted; awaiting authenticated reply' : status) };
+    return this.store.tx(() => {
+      const saved = this.store.db.prepare(
+        'SELECT d.state,d.blocked_reason,p.status,p.attempt_id FROM deliveries d LEFT JOIN participant_dispatches p ON p.delivery_id=d.id WHERE d.id=?'
+      ).get(record.delivery_id);
+      if (!saved || saved.attempt_id !== record.attempt_id) return {deliveryId:row.id, state:saved?.state || 'unknown'};
+      const terminal = ['completed','cancelled','failed'].includes(saved.state) || (saved.state === 'blocked' && saved.status === 'failed');
+      if (terminal && saved.state !== status) return {deliveryId:row.id, state:saved.state, message:saved.blocked_reason};
+      this.debates?.reactive?.finishParticipantDelivery(record.host_request_id,status);
+      this.store.db.prepare('UPDATE participant_dispatches SET status=?,receipt_json=COALESCE(?,receipt_json),error=?,updated_at=? WHERE delivery_id=? AND attempt_id=?').run(status, receipt ? JSON.stringify(receipt) : null, error, now(), record.delivery_id, record.attempt_id);
+      if (error) this.store.db.prepare("UPDATE deliveries SET blocked_reason=? WHERE id=? AND state NOT IN ('completed','cancelled')").run(error,record.delivery_id);
+      if (status === 'unknown') this.store.db.prepare("UPDATE deliveries SET state='unknown',blocked_reason=? WHERE id=? AND state NOT IN ('completed','cancelled')").run(error || 'host receipt requires reconciliation', record.delivery_id);
+      if(this.debates&&['accepted','running'].includes(status))this.store.db.prepare("UPDATE approval_notices SET status='delivered',delivered_at=COALESCE(delivered_at,?) WHERE request_id=? AND status='queued'").run(now(),row.request_id);
+      return { deliveryId: row.id, state: status, message: error || (status === 'accepted' ? nativeChat(row) ? 'native request accepted; awaiting correlated assistant reply' : 'input accepted; awaiting authenticated reply' : status) };
+    });
   }
 
   async tick() { if (this.ticking) return this.ticking; this.ticking = (async () => { const results = []; for (const row of this.pendingNative()){if(this.inflight.has(row.id))continue;this.inflight.add(row.id);try{const record=this.store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(row.id);results.push(await this.observe(row,record));}finally{this.inflight.delete(row.id);}} const ownerBlocks=new Map(); for (const row of this.eligible()){try{results.push(await this.dispatch(row,{ownerBlocks}));}catch(error){this.store.db.prepare("UPDATE deliveries SET blocked_reason=? WHERE id=? AND state='queued'").run(error.message,row.id);results.push({deliveryId:row.id,state:'skipped',message:error.message});}} return results; })(); try { return await this.ticking; } finally { this.ticking = null; } }
@@ -341,7 +351,7 @@ export class ParticipantDispatcher {
   recoveryRecord(row, recovery, status, error = null, receipt = null) {
     this.debates?.reactive?.finishParticipantDelivery(recovery.host_request_id,status);
     this.store.db.prepare('UPDATE participant_recoveries SET status=?,receipt_json=?,error=?,updated_at=? WHERE delivery_id=?').run(status, receipt ? JSON.stringify(receipt) : null, error, now(), recovery.delivery_id);
-    if (status === 'unknown') this.store.db.prepare("UPDATE deliveries SET state='unknown',blocked_reason=? WHERE id=? AND state NOT IN ('completed','cancelled')").run(error || 'recovery receipt requires reconciliation', row.id);
+    if (status === 'unknown') this.store.db.prepare("UPDATE deliveries SET state='unknown',blocked_reason=? WHERE id=? AND state IN ('submitting','accepted','running','unknown')").run(error || 'recovery receipt requires reconciliation', row.id);
     return { deliveryId: row.id, state: status, message: error || 'recovery nudge submitted; awaiting authenticated reply' };
   }
 }

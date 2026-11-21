@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../services/coordinator/store.js';
 import {ParticipantDispatcher} from '../services/coordinator/participant-dispatcher.js';
+import {DebateCoordinator} from '../services/coordinator/debate.js';
 
 const verified=(nativeId='codex-thread')=>({provider:'codex',host:'codex/local',nativeId,cwd:'C:/work',profile:'default',mode:'resume',ownership:'borrowed',handle:nativeId,incarnation:'local-thread',verified:true,capabilities:{transport:'codex-direct',followup:true,steer:true}});
 const legacy=(store,nativeId='codex-thread')=>store.registerSession({provider:'codex',host:'codex/local',nativeId,cwd:'C:/work',profile:'default',mode:'read_only',ownership:'borrowed',verified:false,capabilities:{followup:false}}).session;
@@ -125,6 +126,7 @@ for (const [provider, finalState] of [['codex', 'blocked'], ['claude', 'failed']
    }
   };
   const dispatcher = new ParticipantDispatcher(store, {adapter});
+  dispatcher.debates = new DebateCoordinator(store);
   try {
    assert.equal((await dispatcher.tick())[0].state, 'accepted');
    assert.equal((await dispatcher.tick())[0].state, finalState);
@@ -136,6 +138,18 @@ for (const [provider, finalState] of [['codex', 'blocked'], ['claude', 'failed']
    assert.equal(store.db.prepare('SELECT count(*) n FROM messages WHERE reply_request_id=?').get(delivery.request_id).n, 0);
    assert.equal((await dispatcher.retry(room.id, delivery.id)).state, finalState);
    assert.deepEqual(calls, [false, true]);
+   const record = store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(delivery.id);
+   assert.equal(dispatcher.record(delivery,record,'unknown','late observation').state, finalState);
+   assert.equal(store.db.prepare('SELECT status FROM participant_dispatches WHERE delivery_id=?').get(delivery.id).status, 'failed');
+
+   // 1.6.19 persisted the failure and released its writer before a later callback changed the display state.
+   store.db.prepare("UPDATE deliveries SET state='unknown',blocked_reason='stale native failure fence' WHERE id=?").run(delivery.id);
+   store.db.prepare("UPDATE participant_dispatches SET status='unknown' WHERE delivery_id=?").run(delivery.id);
+   assert.equal((await dispatcher.tick())[0].state, finalState);
+   assert.equal(store.db.prepare("SELECT count(*) n FROM events WHERE room_id=? AND event='native.failed'").get(room.id).n, 1);
+   assert.equal(store.db.prepare('SELECT count(*) n FROM attempts WHERE delivery_id=?').get(delivery.id).n, 1);
+   assert.equal((await dispatcher.tick()).length, 0);
+   assert.deepEqual(calls, [false, true, true]);
   } finally { store.db.close(); }
  });
 }

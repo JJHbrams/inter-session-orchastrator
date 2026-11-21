@@ -197,6 +197,17 @@ test('participant call ledger distinguishes receipt, start, not-sent and uncerta
  }
 });
 
+test('a failed participant delivery call is terminal against later activity',async()=>{
+ const f=await fixture();try{
+  const question=f.debates.reactive.request(f.people[0].reg,{agendaId:f.agenda.id,body:'verify terminal ledger',targets:[f.people[1].member.id],sourceIds:[f.answer.id],requestId:'terminal-failure'}),delivery=f.store.room(f.room.id).deliveries.find(d=>d.message_id===question.message_id),dispatchKey='native-terminal-failure';
+  f.debates.reactive.beforeParticipantDelivery(delivery,dispatchKey);
+  assert.doesNotThrow(()=>f.debates.reactive.finishParticipantDelivery(dispatchKey,'failed'));
+  assert.equal(f.store.db.prepare('SELECT status FROM agenda_calls WHERE dispatch_key=?').get('participant:'+dispatchKey).status,'failed');
+  f.debates.reactive.finishParticipantDelivery(dispatchKey,'running');
+  assert.equal(f.store.db.prepare('SELECT status FROM agenda_calls WHERE dispatch_key=?').get('participant:'+dispatchKey).status,'failed');
+ }finally{f.store.db.close();}
+});
+
 test('prepared recovery is charged once while receipt observation is free and budget refusal never submits',async()=>{
  const f=await fixture();try{
   f.debates.reactive.request(f.people[0].reg,{agendaId:f.agenda.id,body:'peer question',targets:[f.people[1].member.id],sourceIds:[f.answer.id]});let sends=0;

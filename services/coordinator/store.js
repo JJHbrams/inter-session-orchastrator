@@ -308,10 +308,22 @@ export class Store {
         throw Error('uncorrelated native terminal failure');
       }
       const state = claudeClosed ? 'failed' : 'blocked';
-      if(d.state===state&&record.status==='failed')return {duplicate:true,deliveryId,state};
+      const error = String(reason || 'Native turn failed').slice(0,500);
+      if (a.state === 'failed' && d.outcome === 'failed') {
+        if (d.state === state && record.status === 'failed') return {duplicate:true,deliveryId,state};
+        // A 1.6.19 callback could mark an already recorded terminal result unknown after releasing its writer.
+        const attested = d.state === 'unknown' && record.status === 'unknown' &&
+          this.db.prepare(`SELECT 1 FROM events WHERE room_id=? AND event='native.failed'
+            AND json_extract(payload,'$.requestId')=? AND json_extract(payload,'$.operationId')=?
+            AND json_extract(payload,'$.turnId')=? LIMIT 1`).get(d.room_id,d.request_id,receipt.operationId,terminalTurnId);
+        if (attested) {
+          this.db.prepare('UPDATE deliveries SET state=?,blocked_reason=? WHERE id=?').run(state,error,d.id);
+          this.db.prepare("UPDATE participant_dispatches SET status='failed',error=?,updated_at=? WHERE delivery_id=? AND attempt_id=?").run(error,now(),d.id,a.id);
+          return {duplicate:true,deliveryId,state};
+        }
+      }
       const w=this.db.prepare('SELECT * FROM writers WHERE session_id=?').get(d.session_id);
       if(!w||w.fence!==a.fence||w.unresolved_delivery_id!==d.id||!['submitting','accepted','running','unknown'].includes(d.state))throw Error('stale native failure fence');
-      const error=String(reason||'Native turn failed').slice(0,500);
       this.db.prepare("UPDATE attempts SET state='failed' WHERE id=?").run(a.id);
       this.db.prepare("UPDATE deliveries SET state=?,outcome='failed',blocked_reason=? WHERE id=?").run(state,error,d.id);
       this.db.prepare("UPDATE participant_dispatches SET status='failed',error=?,updated_at=? WHERE delivery_id=? AND attempt_id=?").run(error,now(),deliveryId,attemptId);
