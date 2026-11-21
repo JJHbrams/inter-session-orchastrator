@@ -94,17 +94,48 @@ test('writable direct conversion preserves a matching owned legacy binding and o
  assert.equal(result.session.id,session.id);assert.equal(result.binding.ownership,'owned');assert.deepEqual(store.db.prepare('SELECT cwd,host,identity_key FROM sessions WHERE id=?').get(session.id),before);
 });
 
-test('an attested terminal Codex failure releases its writer once without a reply or retry',async()=>{
- const store=new Store(),room=store.createRoom('room'),identity={provider:'codex',host:'codex/local',nativeId:'thread',cwd:'C:/work',profile:'default',mode:'resume',ownership:'borrowed',handle:'thread',incarnation:'codex-direct:test',verified:true,capabilities:{transport:'codex-direct',followup:true,automaticInput:true,steer:false}},registered=store.registerSession(identity),member=store.join(room.id,registered.session.id,false),delivery=store.post({roomId:room.id,body:'fail safely',kind:'followup',targets:[member.id]}).deliveries[0];
- const calls=[];let receipt;
- const adapter={async preflight(){return {ok:true};},async send(_binding,_session,prompt,_requestId,options={}){calls.push({observe:!!options.observeOnly});if(!options.observeOnly){receipt={transport:'codex-direct',requestId:delivery.request_id,operationId:'operation-1',nativeId:'thread',cwd:'C:/work',payloadFingerprint:createHash('sha256').update(prompt).digest('hex'),leaseToken:'lease-1'};await options.onPrepared(receipt);return {ok:true,stage:'input_accepted',receipt};}return {ok:false,reasonCode:'codex_turn_failed',reason:'native turn failed',receipt:options.receipt,terminalTurnId:'native-turn-1'};}};
- const dispatcher=new ParticipantDispatcher(store,{adapter});
- try{
-  assert.equal((await dispatcher.tick())[0].state,'accepted');assert.equal((await dispatcher.tick())[0].state,'blocked');
-  assert.equal(store.db.prepare('SELECT state,outcome,blocked_reason FROM deliveries WHERE id=?').get(delivery.id).state,'blocked');
-  assert.equal(store.db.prepare('SELECT unresolved_delivery_id FROM writers WHERE session_id=?').get(registered.session.id).unresolved_delivery_id,null);
-  assert.equal(store.db.prepare('SELECT status FROM participant_dispatches WHERE delivery_id=?').get(delivery.id).status,'failed');
-  assert.equal(store.db.prepare('SELECT count(*) n FROM messages WHERE reply_request_id=?').get(delivery.request_id).n,0);
-  assert.equal((await dispatcher.retry(room.id,delivery.id)).state,'blocked');assert.deepEqual(calls,[{observe:false},{observe:true}]);
- }finally{store.db.close();}
-});
+for (const [provider, finalState] of [['codex', 'blocked'], ['claude', 'failed']]) {
+ test('an attested terminal ' + provider + ' failure releases its writer once without a reply or retry', async () => {
+  const store = new Store();
+  const room = store.createRoom('room');
+  const transport = provider + '-direct';
+  const identity = {
+   provider, host: provider + '/local', nativeId:'thread', cwd:'C:/work', profile:'default',
+   mode:'resume', ownership:'borrowed', handle:'thread', incarnation:transport + ':test', verified:true,
+   capabilities:{transport, followup:true, automaticInput:true, steer:false}
+  };
+  const {session} = store.registerSession(identity);
+  const member = store.join(room.id, session.id, false);
+  const delivery = store.post({roomId:room.id, body:'fail safely', kind:'followup', targets:[member.id]}).deliveries[0];
+  const calls = [];
+  const adapter = {
+   async preflight() { return {ok:true}; },
+   async send(_binding, _session, prompt, _requestId, options = {}) {
+    calls.push(!!options.observeOnly);
+    if (options.observeOnly) {
+     if (provider === 'claude') return {ok:false, reasonCode:'claude_turn_closed_without_reply',
+      terminalWithoutReply:true, terminalTurnId:options.receipt.operationId, receipt:options.receipt,
+      reason:'Closed without a final answer'};
+     return {ok:false, reasonCode:'codex_turn_failed', terminalTurnId:'native-turn-1', receipt:options.receipt};
+    }
+    const receipt = {transport, requestId:delivery.request_id, operationId:'operation-1', nativeId:'thread',
+     cwd:identity.cwd, payloadFingerprint:createHash('sha256').update(prompt).digest('hex'), leaseToken:'lease-1'};
+    await options.onPrepared(receipt);
+    return {ok:true, stage:'input_accepted', receipt};
+   }
+  };
+  const dispatcher = new ParticipantDispatcher(store, {adapter});
+  try {
+   assert.equal((await dispatcher.tick())[0].state, 'accepted');
+   assert.equal((await dispatcher.tick())[0].state, finalState);
+   const row = store.db.prepare('SELECT state,outcome FROM deliveries WHERE id=?').get(delivery.id);
+   assert.equal(row.state, finalState);
+   assert.equal(row.outcome, 'failed');
+   assert.equal(store.db.prepare('SELECT unresolved_delivery_id FROM writers WHERE session_id=?').get(session.id).unresolved_delivery_id, null);
+   assert.equal(store.db.prepare('SELECT status FROM participant_dispatches WHERE delivery_id=?').get(delivery.id).status, 'failed');
+   assert.equal(store.db.prepare('SELECT count(*) n FROM messages WHERE reply_request_id=?').get(delivery.request_id).n, 0);
+   assert.equal((await dispatcher.retry(room.id, delivery.id)).state, finalState);
+   assert.deepEqual(calls, [false, true]);
+  } finally { store.db.close(); }
+ });
+}

@@ -31,3 +31,9 @@ test('Claude direct ownership refusal remains a pre-send wait with its original 
  assert.match(view.reason,/실행 소유권/);
  assert.equal(view.reason.includes('전달 조건을 다시 확인'),false);
 });
+
+test('a proved native closure displays its reason without suggesting another preflight',()=>{
+ const reason='Claude가 최종 답변 없이 요청을 종료했어.';
+ const view=deliveryPresentation({state:'failed',outcome:'failed',blocked_reason:reason});
+ assert.deepEqual(view,{state:'failed',label:'실패',reason,blocked:false,pending:false});
+});

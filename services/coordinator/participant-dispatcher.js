@@ -221,10 +221,16 @@ export class ParticipantDispatcher {
     if(!result.ok) {
       const saved=this.store.db.prepare('SELECT receipt_json FROM participant_dispatches WHERE delivery_id=?').get(row.id);
       if(result.initialSend&&!result.receipt&&!saved?.receipt_json&&record.status==='prepared')return this.notSent(row,record,result.reason||'native preflight refused');
-      if(codexDirect(row)&&result.reasonCode==='codex_turn_failed'&&result.receipt&&result.terminalTurnId){
-        const failure=this.store.terminalNativeFailureFromAdapter(row.id,record.attempt_id,{bindingId:row.binding_id,incarnation:row.incarnation,receipt:result.receipt,terminalTurnId:result.terminalTurnId,reason:result.reason});
-        if(!failure.duplicate)this.debates?.reactive?.finishParticipantDelivery(record.host_request_id,'failed');
-        return {deliveryId:row.id,state:'blocked',message:result.reason||'Codex native turn failed'};
+      const codexFailed = codexDirect(row) && result.reasonCode === 'codex_turn_failed';
+      const claudeClosed = claudeDirect(row) && result.reasonCode === 'claude_turn_closed_without_reply' &&
+        result.terminalWithoutReply === true && result.terminalTurnId === result.receipt?.operationId;
+      if ((codexFailed || claudeClosed) && result.receipt && result.terminalTurnId) {
+        const failure = this.store.terminalNativeFailureFromAdapter(row.id, record.attempt_id, {
+          bindingId: row.binding_id, incarnation: row.incarnation, receipt: result.receipt,
+          terminalTurnId: result.terminalTurnId, reason: result.reason, reasonCode: result.reasonCode
+        });
+        if (!failure.duplicate) this.debates?.reactive?.finishParticipantDelivery(record.host_request_id, 'failed');
+        return {deliveryId: row.id, state: failure.state, message: result.reason || 'Native turn failed'};
       }
       return this.record(row,record,'unknown',result.reason||result.receipt?.correlation||result.reasonCode||'native result requires reconciliation',result.receipt);
     }
@@ -305,7 +311,7 @@ export class ParticipantDispatcher {
       return readiness.ok ? this.dispatch(eligible) : { deliveryId, state: 'queued', message: readiness.reason };
     }
     if (row.state === 'completed') return { deliveryId, state: 'completed', message: 'authenticated reply already received; no duplicate send' };
-    if (row.state === 'blocked' && record?.status === 'failed') return { deliveryId, state: 'blocked', message: 'attested native turn failed; create a new room request to retry' };
+    if (['blocked','failed'].includes(row.state) && record.status === 'failed') return { deliveryId, state: row.state, message: 'attested native turn failed; create a new room request to retry' };
     this.store.dispatchEligibility(deliveryId);if(!JSON.parse(row.capabilities||'{}').automaticInput)throw Error('자동 전달 연결이 꺼져 있어.');
     const observed = await this.observe(row, record);
     if(nativeChat(row)||directNative(row))return observed;

@@ -28,6 +28,7 @@ export function deliveryReason(value){
 export function deliveryPresentation(delivery){
  const blocked=delivery?.state==='queued'&&!!delivery?.blocked_reason;
  const state=blocked?'blocked':delivery?.state;
- const reason=blocked && delivery.preflight_code ? delivery.blocked_reason : deliveryReason(delivery?.blocked_reason);
+ const terminalFailure=state==='failed'&&delivery.outcome==='failed';
+ const reason=terminalFailure||blocked&&delivery.preflight_code ? delivery.blocked_reason : deliveryReason(delivery?.blocked_reason);
  return {state,label:blocked?'전송 전 대기':(labels[state]||state||'확인 필요'),reason:reason||stateReasons[state]||null,blocked,pending:!blocked&&['queued','claimed','submitting','accepted','running'].includes(state)};
 }

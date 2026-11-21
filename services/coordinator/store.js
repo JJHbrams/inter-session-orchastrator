@@ -282,7 +282,7 @@ export class Store {
       return this.snapshot(response.message.id);
     });
   }
-  terminalNativeFailureFromAdapter(deliveryId,attemptId,{bindingId,incarnation,receipt,terminalTurnId,reason}={}) {
+  terminalNativeFailureFromAdapter(deliveryId,attemptId,{bindingId,incarnation,receipt,terminalTurnId,reason,reasonCode}={}) {
     return this.tx(()=>{
       const d=this.db.prepare(`SELECT d.*,m.room_id,mb.session_id,mb.left_at,mb.read_only,s.native_id,s.cwd
         FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN memberships mb ON mb.id=d.membership_id
@@ -292,17 +292,32 @@ export class Store {
       const record=this.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=? AND attempt_id=?').get(deliveryId,attemptId);
       if(!d||d.left_at||d.read_only||!b||b.id!==d.binding_id||b.incarnation!==incarnation||b.policy_revision!==d.policy_revision||!b.verified_at||!a||a.request_id!==d.request_id||!record)throw Error('stale native failure binding or attempt');
       const caps=JSON.parse(b.capabilities||'{}'),saved=JSON.parse(record.receipt_json||'null');
-      if(caps.transport!=='codex-direct'||b.mode!=='resume'||!receipt||!saved||receipt.transport!=='codex-direct'||saved.transport!=='codex-direct'||receipt.requestId!==d.request_id||saved.requestId!==d.request_id||receipt.operationId!==saved.operationId||!receipt.operationId||receipt.nativeId!==d.native_id||saved.nativeId!==d.native_id||receipt.cwd!==d.cwd||saved.cwd!==d.cwd||receipt.payloadFingerprint!==saved.payloadFingerprint||receipt.payloadFingerprint!==createHash('sha256').update(record.prompt).digest('hex')||receipt.leaseToken!==saved.leaseToken||!receipt.leaseToken||typeof terminalTurnId!=='string'||!terminalTurnId)throw Error('uncorrelated native terminal failure');
-      if(d.state==='blocked'&&record.status==='failed')return {duplicate:true,deliveryId};
+      const claudeClosed = caps.transport === 'claude-direct' && reasonCode === 'claude_turn_closed_without_reply' &&
+        terminalTurnId === receipt?.operationId;
+      const codexFailed = caps.transport === 'codex-direct' && (reasonCode === undefined || reasonCode === 'codex_turn_failed');
+      if ((!claudeClosed && !codexFailed) || b.mode !== 'resume' || !receipt || !saved ||
+          receipt.transport !== caps.transport || saved.transport !== caps.transport ||
+          receipt.requestId !== d.request_id || saved.requestId !== d.request_id ||
+          !receipt.operationId || receipt.operationId !== saved.operationId ||
+          receipt.nativeId !== d.native_id || saved.nativeId !== d.native_id ||
+          receipt.cwd !== d.cwd || saved.cwd !== d.cwd ||
+          receipt.payloadFingerprint !== saved.payloadFingerprint ||
+          receipt.payloadFingerprint !== createHash('sha256').update(record.prompt).digest('hex') ||
+          !receipt.leaseToken || receipt.leaseToken !== saved.leaseToken ||
+          typeof terminalTurnId !== 'string' || !terminalTurnId) {
+        throw Error('uncorrelated native terminal failure');
+      }
+      const state = claudeClosed ? 'failed' : 'blocked';
+      if(d.state===state&&record.status==='failed')return {duplicate:true,deliveryId,state};
       const w=this.db.prepare('SELECT * FROM writers WHERE session_id=?').get(d.session_id);
       if(!w||w.fence!==a.fence||w.unresolved_delivery_id!==d.id||!['submitting','accepted','running','unknown'].includes(d.state))throw Error('stale native failure fence');
-      const error=String(reason||'Codex native turn failed').slice(0,500);
+      const error=String(reason||'Native turn failed').slice(0,500);
       this.db.prepare("UPDATE attempts SET state='failed' WHERE id=?").run(a.id);
-      this.db.prepare("UPDATE deliveries SET state='blocked',outcome='failed',blocked_reason=? WHERE id=?").run(error,d.id);
+      this.db.prepare("UPDATE deliveries SET state=?,outcome='failed',blocked_reason=? WHERE id=?").run(state,error,d.id);
       this.db.prepare("UPDATE participant_dispatches SET status='failed',error=?,updated_at=? WHERE delivery_id=? AND attempt_id=?").run(error,now(),deliveryId,attemptId);
       this.db.prepare('UPDATE writers SET unresolved_delivery_id=NULL WHERE session_id=? AND fence=? AND unresolved_delivery_id=?').run(d.session_id,a.fence,d.id);
       this.event(d.room_id,'native.failed',{requestId:d.request_id,operationId:receipt.operationId,turnId:terminalTurnId});
-      return {duplicate:false,deliveryId,state:'blocked',message:error};
+      return {duplicate:false,deliveryId,state,message:error};
     });
   }
   publishDecision(decision){
