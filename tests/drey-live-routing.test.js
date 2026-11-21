@@ -39,7 +39,7 @@ async function fixture(t) {
       assert.deepEqual(savedPlan,plan);
       return fixture.stage==='reply'
         ? {stage:'reply',reply:{body:'Original live reply',turnId:operationId,itemIds:['drey-answer']}}
-        : {stage:fixture.stage};
+        : {stage:fixture.stage,...fixture.boundary};
     }
   };
   const options = {
@@ -89,4 +89,19 @@ test('a confirmed pre-input Drey refusal is recoverable without retaining a writ
   assert.equal(f.writes,0);
   assert.equal(await f.lease.state(f.lease.path(f.input.nativeId)),null);
   assert.equal((await f.adapter.send(f.binding,f.input,prompt,requestId,{receipt:refused.receipt})).notRecorded,true);
+});
+
+test('a verified independent successor releases only the old peer request and survives restart',async t=>{
+  const f=await fixture(t),requestId=randomUUID(),prompt='previous unanswered question';
+  const {receipt}=await f.adapter.send(f.binding,f.input,prompt,requestId,{allowDreyPeer:true});
+  f.stage='superseded';
+  f.boundary={inputId:'peer-input',nextInputId:'independent-turn'};
+  const observe=adapter=>adapter.send(f.binding,f.input,prompt,requestId,{receipt,observeOnly:true});
+  const result=await observe(f.adapter);
+  assert.equal(result.reasonCode,'claude_peer_turn_superseded');
+  assert.equal(result.terminalTurnId,receipt.operationId);
+  assert.equal(await f.lease.state(f.lease.path(f.input.nativeId)),null);
+  f.stage='conflict';
+  assert.deepEqual(await observe(createClaudeSessionAdapter(f.options)),result);
+  assert.equal(f.writes,1);
 });

@@ -59,6 +59,16 @@ function toolContinuation(row){
  return Array.isArray(blocks)&&blocks.length>0&&blocks.every(block=>block?.type==='tool_result');
 }
 function nonemptyString(value){ return typeof value==='string'&&value.trim()!==''; }
+function isNewUserPrompt(row,inputPromptId,chain){
+ const content=row.message?.content;
+ const hasText=nonemptyString(content)||(Array.isArray(content)&&
+  content.every(block=>['text','image'].includes(block?.type))&&
+  content.some(block=>block.type==='text'&&nonemptyString(block.text)));
+ return row.type==='user'&&row.message?.role==='user'&&hasText&&
+  !row.isMeta&&!row.turnCompanion&&!row.isCompactSummary&&!Object.hasOwn(row,'origin')&&
+  nonemptyString(rowId(row))&&chain.has(parentId(row))&&
+  nonemptyString(inputPromptId)&&nonemptyString(row.promptId)&&row.promptId!==inputPromptId;
+}
 function imageTurnCompanion(row,inputPromptId,chain){
  const parent=parentId(row),body=row?.message?.content;
  return row?.type==='user'&&row.isMeta===true&&row.turnCompanion===true&&
@@ -137,8 +147,9 @@ export function createDreyPeerTransport({
    }
    const wanted=frame(prompt,operationId);
    const expectedSender=plan.senderName===senderName?senderName:previousSenderName;
-   const chain=new Set();
-   let input=null,inputPromptId=null,reply=null;
+   // A later user prompt can fork while an earlier tool is still returning on its own branch.
+   const chain=new Set(),otherTurn=new Set(),openTips=new Set();
+   let input=null,inputPromptId=null,reply=null,superseded=null;
    for await(const line of completeLines(file,plan.transcript.offset,info.size,maxLineBytes)){
     if(line===null){
      if(input&&!reply)return {stage:'conflict',reason:'요청 이후 기록이 한 줄 크기 한도를 초과했어.'};
@@ -155,21 +166,38 @@ export function createDreyPeerTransport({
      input=id;
      inputPromptId=nonemptyString(row.promptId)?row.promptId:null;
      chain.add(id);
+     openTips.add(id);
      continue;
     }
     if(!input||reply)continue;
+    const parent=parentId(row);
+    if(otherTurn.has(parent)){
+     if(id)otherTurn.add(id);
+     continue;
+    }
     if(row.type==='user'&&(!toolContinuation(row)||!chain.has(parentId(row)))&&
         !imageTurnCompanion(row,inputPromptId,chain)){
-     return {stage:'conflict',reason:'원래 요청 뒤에 독립적인 사용자 입력이 기록됐어.'};
+     if(isNewUserPrompt(row,inputPromptId,chain)){
+      superseded={stage:'superseded',inputId:input,nextInputId:id};
+      otherTurn.add(id);
+      openTips.delete(parent);
+      continue;
+     }
+     return {stage:'conflict',reason:'후속 입력이 어느 턴에 속하는지 대화 기록에서 확인할 수 없어.'};
     }
-    if(!id||!chain.has(parentId(row)))continue;
+    if(!id||!chain.has(parent))continue;
     chain.add(id);
-    if(row.type==='assistant'&&row.message?.stop_reason==='end_turn'){
+    openTips.delete(parent);
+    openTips.add(id);
+    if(row.type==='assistant'&&row.message?.stop_reason==='end_turn'&&
+        row.isApiErrorMessage!==true&&(row.model||row.message?.model)!=='<synthetic>'){
      const body=text(row.message.content).trim();
      if(body)reply={body,turnId:operationId,itemIds:[id]};
     }
    }
-   return reply?{stage:'reply',reply}:{stage:input?'turn_started':'waiting'};
+   if(reply)return {stage:'reply',reply};
+   if(superseded&&!openTips.size)return superseded;
+   return {stage:input?'turn_started':'waiting'};
   }catch{
    return {stage:'conflict',reason:'원래 대화 기록을 다시 읽지 못했어.'};
   }finally{await file?.close();}

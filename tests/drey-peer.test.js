@@ -50,6 +50,26 @@ test('observe treats independent later user input and truncation as conflicts',a
  assert.equal((await transport.observe(plan,prompt,operationId)).stage,'conflict');
  const other=join(await root(),'other.jsonl');await writeFile(other,'x');const bad={...plan,transcript:{...plan.transcript,path:other,offset:2}};assert.equal((await transport.observe(bad,prompt,operationId)).stage,'conflict');
 });
+test('a new native prompt ends only its own branch of an in-flight room request',async()=>{
+ const {path,id,plan,transport}=await planFor(),operationId=randomUUID(),prompt='review';
+ const append=value=>appendFile(path,row(id,value));
+ const observe=()=>transport.observe(plan,prompt,operationId);
+ const root={type:'user',uuid:'peer',promptId:'original',origin:{kind:'peer',name:'Session Rooms',fromMode:'prompting',body:transport.framePrompt(prompt,operationId)}};
+ const next={type:'user',uuid:'independent',parentUuid:'peer',promptId:'next',message:{role:'user',content:[{type:'text',text:'next question'}]}};
+ const answer=(uuid,parentUuid,body)=>({type:'assistant',uuid,parentUuid,message:{stop_reason:'end_turn',content:body}});
+ await append(root);
+ await append({...answer('work','peer','working'),message:{stop_reason:'tool_use',content:[{type:'tool_use',id:'job'}]}});
+ await append(next);
+ await append(answer('different-answer','independent','answer to the other question'));
+ assert.deepEqual(await observe(),{stage:'turn_started'});
+ await append({...answer('synthetic','work','No response requested.'),isApiErrorMessage:false,model:'<synthetic>'});
+ await append(answer('original-final','work','original answer'));
+ assert.deepEqual(await observe(),{stage:'reply',reply:{body:'original answer',turnId:operationId,itemIds:['original-final']}});
+ await writeFile(path,[root,next,answer('different-answer','independent','unrelated')].map(value=>row(id,value)).join(''));
+ assert.deepEqual(await observe(),{stage:'superseded',inputId:'peer',nextInputId:'independent'});
+ await append({...root,uuid:'duplicate'});
+ assert.equal((await observe()).stage,'conflict');
+});
 test('observe permits only the exact linked native image turn companion before its reply',async()=>{
  const image='[Image: original 1280x2200, displayed at 1164x2000. Multiply coordinates by 1.10 to map to original image.]';
  const run=async companion=>{

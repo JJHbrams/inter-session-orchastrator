@@ -282,7 +282,7 @@ export class Store {
       return this.snapshot(response.message.id);
     });
   }
-  terminalNativeFailureFromAdapter(deliveryId,attemptId,{bindingId,incarnation,receipt,terminalTurnId,reason,reasonCode}={}) {
+  terminalNativeFailureFromAdapter(deliveryId,attemptId,{bindingId,incarnation,receipt,terminalTurnId,terminalWithoutReply,reason,reasonCode}={}) {
     return this.tx(()=>{
       const d=this.db.prepare(`SELECT d.*,m.room_id,mb.session_id,mb.left_at,mb.read_only,s.native_id,s.cwd
         FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN memberships mb ON mb.id=d.membership_id
@@ -292,8 +292,9 @@ export class Store {
       const record=this.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=? AND attempt_id=?').get(deliveryId,attemptId);
       if(!d||d.left_at||d.read_only||!b||b.id!==d.binding_id||b.incarnation!==incarnation||b.policy_revision!==d.policy_revision||!b.verified_at||!a||a.request_id!==d.request_id||!record)throw Error('stale native failure binding or attempt');
       const caps=JSON.parse(b.capabilities||'{}'),saved=JSON.parse(record.receipt_json||'null');
-      const claudeClosed = caps.transport === 'claude-direct' && reasonCode === 'claude_turn_closed_without_reply' &&
-        terminalTurnId === receipt?.operationId;
+      const claudeClosed = caps.transport === 'claude-direct' &&
+        ['claude_turn_closed_without_reply','claude_peer_turn_superseded'].includes(reasonCode) &&
+        terminalWithoutReply === true && terminalTurnId === receipt?.operationId;
       const codexFailed = caps.transport === 'codex-direct' && (reasonCode === undefined || reasonCode === 'codex_turn_failed');
       if ((!claudeClosed && !codexFailed) || b.mode !== 'resume' || !receipt || !saved ||
           receipt.transport !== caps.transport || saved.transport !== caps.transport ||

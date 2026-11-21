@@ -289,10 +289,27 @@ export function createClaudeSessionAdapter({
 
   async function observeDreyPeer(journal, prompt) {
     const {receipt,peerPlan} = journal;
+    const supersededResult=async evidence=>{
+      if(!evidence?.inputId||!evidence.nextInputId||evidence.inputId===evidence.nextInputId){
+        return refusal('journal_result_unknown',{receipt,stage:'unknown'});
+      }
+      if(journal.status!=='peer_superseded'){
+        await atomicJson(journalPath(receipt.operationId),{...journal,status:'peer_superseded',
+          confirmedSessionId:receipt.nativeId,turnBoundary:{inputId:evidence.inputId,nextInputId:evidence.nextInputId},updatedAt:new Date().toISOString()});
+      }
+      await leases.reconcilePeer(receipt.nativeId.toLowerCase(),{token:receipt.leaseToken,operationId:receipt.operationId}).catch(()=>{});
+      return fail('claude_peer_turn_superseded','원래 요청에 연결된 답변 없이 다음 사용자 턴이 시작됐어. 새 요청은 대기 순서대로 전달해.',
+        {terminalWithoutReply:true,terminalTurnId:receipt.operationId,receipt});
+    };
+    if(journal.status==='peer_superseded'){
+      if(journal.confirmedSessionId!==receipt.nativeId)return refusal('journal_result_unknown',{receipt,stage:'unknown'});
+      return supersededResult(journal.turnBoundary);
+    }
     let reply = journal.status === 'completed' ? journal.reply : null;
     if (!reply) {
       const result = await dreyPeer.observe(peerPlan,prompt,receipt.operationId);
       if (result.stage === 'turn_started') return {ok:true,stage:'turn_started',receipt};
+      if (result.stage === 'superseded') return supersededResult(result);
       if (result.stage !== 'reply') {
         return fail('drey_reply_unconfirmed',
           result.reason || journal.submissionNote || '원래 Drey 대화에서 이 요청의 수신 및 응답 기록을 확인하고 있어.',

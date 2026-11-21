@@ -153,3 +153,44 @@ for (const [provider, finalState] of [['codex', 'blocked'], ['claude', 'failed']
   } finally { store.db.close(); }
  });
 }
+
+test('an attested superseding Claude peer turn fails once, releases the writer, and refuses a stale receipt', async () => {
+ const store=new Store(),room=store.createRoom('room'),identity={
+  provider:'claude',host:'claude/local',nativeId:'maya',cwd:'C:/work',profile:'default',mode:'resume',ownership:'borrowed',
+  handle:'maya',incarnation:'claude-direct:test',verified:true,capabilities:{transport:'claude-direct',followup:true,automaticInput:true,steer:false}
+ },{session}=store.registerSession(identity),member=store.join(room.id,session.id,false);
+ const first=store.post({roomId:room.id,body:'old peer request',kind:'followup',targets:[member.id]}).deliveries[0],calls=[];
+ let second;
+ const adapter={
+  async preflight(){return {ok:true};},
+  async send(_binding,_session,prompt,requestId,options={}){
+   calls.push({requestId,observeOnly:!!options.observeOnly});
+   if(options.observeOnly)return {ok:false,reasonCode:'claude_peer_turn_superseded',terminalWithoutReply:true,
+    terminalTurnId:options.receipt.operationId,receipt:options.receipt,reason:'An independent user input superseded this peer turn.'};
+   const receipt={transport:'claude-direct',requestId,operationId:'operation-'+requestId,nativeId:'maya',cwd:identity.cwd,
+    payloadFingerprint:createHash('sha256').update(prompt).digest('hex'),leaseToken:'lease-'+requestId};
+   await options.onPrepared(receipt);
+   return second?.request_id===requestId ? {ok:true,stage:'turn_started',receipt} : {ok:true,stage:'input_accepted',receipt};
+  }
+ };
+ const dispatcher=new ParticipantDispatcher(store,{adapter});
+ try{
+  assert.equal((await dispatcher.tick())[0].state,'accepted');
+  assert.equal((await dispatcher.tick())[0].state,'failed');
+  assert.equal(store.db.prepare('SELECT count(*) n FROM messages WHERE reply_request_id=?').get(first.request_id).n,0);
+  assert.equal((await dispatcher.retry(room.id,first.id)).state,'failed');
+  assert.deepEqual(calls.map(call=>call.observeOnly),[false,true]);
+  assert.equal(store.db.prepare('SELECT unresolved_delivery_id FROM writers WHERE session_id=?').get(session.id).unresolved_delivery_id,null);
+
+  second=store.post({roomId:room.id,body:'new peer request',kind:'followup',targets:[member.id]}).deliveries[0];
+  assert.equal((await dispatcher.tick())[0].deliveryId,second.id);
+  assert.equal(store.db.prepare('SELECT unresolved_delivery_id FROM writers WHERE session_id=?').get(session.id).unresolved_delivery_id,second.id);
+
+  const firstRecord=store.db.prepare('SELECT * FROM participant_dispatches WHERE delivery_id=?').get(first.id);
+  const staleReceipt={...JSON.parse(firstRecord.receipt_json),leaseToken:'wrong-lease'};
+  assert.throws(()=>store.terminalNativeFailureFromAdapter(first.id,firstRecord.attempt_id,{
+   bindingId:first.binding_id,incarnation:identity.incarnation,receipt:staleReceipt,terminalTurnId:staleReceipt.operationId,
+   terminalWithoutReply:true,reasonCode:'claude_peer_turn_superseded'
+  }),/uncorrelated native terminal failure/);
+ }finally{store.db.close();}
+});

@@ -222,13 +222,15 @@ export class ParticipantDispatcher {
       const saved=this.store.db.prepare('SELECT receipt_json FROM participant_dispatches WHERE delivery_id=?').get(row.id);
       if(result.initialSend&&!result.receipt&&!saved?.receipt_json&&record.status==='prepared')return this.notSent(row,record,result.reason||'native preflight refused');
       const codexFailed = codexDirect(row) && result.reasonCode === 'codex_turn_failed';
-      const claudeClosed = claudeDirect(row) && result.reasonCode === 'claude_turn_closed_without_reply' &&
+      const claudeClosed = claudeDirect(row) &&
+        ['claude_turn_closed_without_reply','claude_peer_turn_superseded'].includes(result.reasonCode) &&
         result.terminalWithoutReply === true && result.terminalTurnId === result.receipt?.operationId;
       if ((codexFailed || claudeClosed) && result.receipt && result.terminalTurnId) {
         return this.store.tx(() => {
           const failure = this.store.terminalNativeFailureFromAdapter(row.id, record.attempt_id, {
             bindingId: row.binding_id, incarnation: row.incarnation, receipt: result.receipt,
-            terminalTurnId: result.terminalTurnId, reason: result.reason, reasonCode: result.reasonCode
+            terminalTurnId: result.terminalTurnId, terminalWithoutReply: result.terminalWithoutReply,
+            reason: result.reason, reasonCode: result.reasonCode
           });
           this.debates?.reactive?.finishParticipantDelivery(record.host_request_id, 'failed');
           return {deliveryId: row.id, state: failure.state, message: result.reason || 'Native turn failed'};
