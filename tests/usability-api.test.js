@@ -32,8 +32,11 @@ test('ordinary CSRF web calls cannot enable native auto policy',async t=>{
  const f=await fixture(t);
  const roomPolicy=await f.call('api/rooms/'+f.room.id+'/tool-approval',{toolApproval:'auto'});
  assert.equal(roomPolicy.status,403);
+ assert.equal(f.runtime.store.room(f.room.id).tool_approval,'inherit');
  const creation=await f.call('api/rooms/'+f.room.id+'/sessions/create',{provider:'claude',cwd:f.root,requestKey:'auto',toolApproval:'auto'});
  assert.equal(creation.status,403);
+ assert.equal(f.runtime.store.db.prepare('SELECT COUNT(*) AS total FROM session_creations WHERE room_id=?').get(f.room.id).total,0);
+ assert.equal(f.launches,0);
 });
 test('ordinary clients cannot inherit room auto, while an existing creation replay remains idempotent',async t=>{
  const f=await fixture(t),path='api/rooms/'+f.room.id+'/sessions/create',seed={provider:'claude',cwd:f.root,requestKey:'replay'};
@@ -41,6 +44,7 @@ test('ordinary clients cannot inherit room auto, while an existing creation repl
  f.runtime.store.setRoomToolApproval(f.room.id,'auto');
  assert.ok([201,202].includes((await f.call(path,seed)).status));
  assert.equal((await f.call(path,{provider:'claude',cwd:f.root,requestKey:'new'})).status,403);
+ assert.equal(f.runtime.store.db.prepare('SELECT COUNT(*) AS total FROM session_creations WHERE room_id=?').get(f.room.id).total,1);
  const registered=(await f.call('api/sessions/native-chat',{provider:'claude',nativeId:'provider-id',cwd:f.root,handle:'actor',automaticInput:true})).body;
  assert.equal((await f.call('api/rooms/'+f.room.id+'/join',{sessionId:registered.session.id,readOnly:false})).status,403);
 });

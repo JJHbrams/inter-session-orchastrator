@@ -162,7 +162,7 @@ export class ParticipantDispatcher {
     try{this.debates?.reactive?.beforeParticipantDelivery(row,record.host_request_id);}
     catch(error){return this.notSent(row,record,error.message);}
     try {
-      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { confirmedComposer, allowDreyPeer:claudeDirect(row)&&row.live_peer_eligible===1, completedPrompts:this.completedPrompts(row), toolApproval:this.toolApproval(row), receipt:JSON.parse(record.receipt_json||'null'), onPrepared:receipt=>{this.store.dispatchEligibility(row.id);this.persistReceipt(record,receipt);} });
+      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { confirmedComposer, allowDreyPeer:claudeDirect(row)&&row.live_peer_eligible===1, completedPrompts:this.completedPrompts(row), toolApproval:this.toolApproval(row), receipt:JSON.parse(record.receipt_json||'null'), onPrepared:receipt=>{this.store.dispatchEligibility(row.id);this.persistReceipt(record,receipt);}, onReviewerRestored:receipt=>this.persistReceipt(record,receipt,{clearReviewerRestore:true}) });
       if(nativeChat(row)||directNative(row)) return this.nativeResult(row,record,{...result,initialSend:true});
       if (!result.ok){if(!result.receipt)return this.notSent(row,record,result.reason);return this.record(row,record,'unknown',result.reason,result.receipt);}
       const kind = result.stage === 'turn_started' ? 'turn_started' : 'host_receipt';
@@ -188,7 +188,7 @@ export class ParticipantDispatcher {
 
   async observe(row, record) {
     try {
-      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { observeOnly: true, toolApproval:this.toolApproval(row), receipt:JSON.parse(record.receipt_json||'null') });
+      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { observeOnly: true, toolApproval:this.toolApproval(row), receipt:JSON.parse(record.receipt_json||'null'), onReviewerRestored:receipt=>this.persistReceipt(record,receipt,{clearReviewerRestore:true}) });
       if(nativeChat(row)||directNative(row)) return this.nativeResult(row,record,result);
       if (!result.ok) return this.record(row, record, 'unknown', result.reason, result.receipt);
       const kind = result.stage === 'turn_started' ? 'turn_started' : 'host_receipt';
@@ -197,7 +197,7 @@ export class ParticipantDispatcher {
     } catch (error) { return this.record(row, record, 'unknown', error.message, error.receipt); }
   }
 
-  persistReceipt(record,receipt) {
+  persistReceipt(record,receipt,{clearReviewerRestore=false}={}) {
     if(!receipt||typeof receipt!=='object')throw Error('native receipt is invalid');
     const row=this.store.db.prepare('SELECT receipt_json FROM participant_dispatches WHERE delivery_id=? AND attempt_id=?').get(record.delivery_id,record.attempt_id);
     const saved=JSON.parse(row?.receipt_json||'null');
@@ -207,6 +207,7 @@ export class ParticipantDispatcher {
     // lack other fields too, so only fill gaps while retaining recorded values.
     const merged={...(saved||{}),...receipt};
     for(const key of keys)if(saved?.[key]!=null)merged[key]=saved[key];
+    if(clearReviewerRestore)delete merged.reviewerRestore;
     this.store.db.prepare('UPDATE participant_dispatches SET receipt_json=?,updated_at=? WHERE delivery_id=? AND attempt_id=?').run(JSON.stringify(merged),now(),record.delivery_id,record.attempt_id);
     return merged;
   }

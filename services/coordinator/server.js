@@ -155,7 +155,11 @@ async function api(req,res,url){try { if(!localHost(req))return json(res,403,{er
  }
  const startsExternal=/^\/api\/(?:chair\/|sessions\/(?:native-chat|codex-direct|claude-direct)$|rooms\/[^/]+\/(?:sessions\/[^/]+\/metadata$|sessions\/create$|session-creations\/[^/]+\/reconcile$|sessions\/[^/]+\/settings\/|deliveries\/[^/]+\/retry$|chair(?:\/reconcile)?$))/;
  const autoPolicyChange=(roomId,next,previous='room')=>next!==previous&&store.effectiveToolApproval(roomId,next)==='auto';
- const requireAutoOperator=(roomId,next,previous='room')=>{if(autoPolicyChange(roomId,next,previous)&&!approvalHost(req))return json(res,403,{error:'자동 도구 정책은 데스크톱 운영자만 설정할 수 있어.'});return null;};
+ const requireAutoOperator=(roomId,next,previous='room')=>{
+   if(!autoPolicyChange(roomId,next,previous)||approvalHost(req))return false;
+   json(res,403,{error:'자동 도구 정책은 데스크톱 운영자만 설정할 수 있어.'});
+   return true;
+ };
  if(updates?.fence&&startsExternal.test(url.pathname))throw Object.assign(Error('Update preparation is in progress'),{code:'UPDATE_BUSY'});
  const creationRoute=url.pathname.match(/^\/api\/rooms\/([^/]+)\/sessions\/create$/);
  if(req.method==='POST'&&creationRoute){const roomId=creationRoute[1],existing=creations.forRoom(roomId).find(item=>item.requestKey===String(b.requestKey||'').trim());if(!existing){const denied=requireAutoOperator(roomId,b.toolApproval??'room',null);if(denied)return denied;}if(updates?.fence)throw Object.assign(Error('Update preparation is in progress'),{code:'UPDATE_BUSY'});const result=creations.create(roomId,b);track(Promise.resolve(result).then(created=>{if(created?.sessionId)metadataObserver.observe(created.sessionId,{force:true});}));const created=creations.forRoom(roomId).find(item=>item.requestKey===String(b.requestKey||'').trim());return json(res,created?.status==='ready'?201:202,created);}

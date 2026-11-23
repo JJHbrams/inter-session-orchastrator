@@ -95,6 +95,12 @@ test('writable direct conversion preserves a matching owned legacy binding and o
  assert.equal(result.session.id,session.id);assert.equal(result.binding.ownership,'owned');assert.deepEqual(store.db.prepare('SELECT cwd,host,identity_key FROM sessions WHERE id=?').get(session.id),before);
 });
 
+test('Codex reviewer restore latch is persisted before a turn and cleared only by its restore callback',async()=>{
+ const store=new Store(),room=store.createRoom('room'),{session}=store.registerSession(verified()),member=store.join(room.id,session.id,false,{toolApproval:'auto'});store.setAutomation(room.id,session.id,true);const delivery=store.post({roomId:room.id,body:'reviewer-safe',kind:'followup',targets:[member.id]}).deliveries[0];
+ const adapter={async preflight(){return {ok:true};},async send(_binding,_session,prompt,requestId,options){if(options.observeOnly){assert.equal(JSON.parse(store.db.prepare('SELECT receipt_json FROM participant_dispatches WHERE delivery_id=?').get(delivery.id).receipt_json).reviewerRestore,'user');await options.onReviewerRestored({...options.receipt,reviewerRestore:undefined});return {ok:true,stage:'turn_started',receipt:{...options.receipt,reviewerRestore:undefined}};}const receipt={transport:'codex-direct',requestId,operationId:'reviewer-op',nativeId:'codex-thread',cwd:'C:/work',payloadFingerprint:createHash('sha256').update(prompt).digest('hex'),leaseToken:'reviewer-lease',reviewerRestore:'user'};await options.onPrepared(receipt);assert.equal(JSON.parse(store.db.prepare('SELECT receipt_json FROM participant_dispatches WHERE delivery_id=?').get(delivery.id).receipt_json).reviewerRestore,'user');return {ok:true,stage:'input_accepted',receipt};}};
+ const dispatcher=new ParticipantDispatcher(store,{adapter});try{assert.equal((await dispatcher.tick())[0].state,'accepted');assert.equal((await dispatcher.tick())[0].state,'running');assert.equal(JSON.parse(store.db.prepare('SELECT receipt_json FROM participant_dispatches WHERE delivery_id=?').get(delivery.id).receipt_json).reviewerRestore,undefined);}finally{store.db.close();}
+});
+
 for (const [provider, finalState] of [['codex', 'blocked'], ['claude', 'failed']]) {
  test('an attested terminal ' + provider + ' failure releases its writer once without a reply or retry', async () => {
   const store = new Store();

@@ -14,7 +14,7 @@ function fixture(options={}){
       calls.push({method,params});
       if(method==='thread/read'||method==='thread/resume'){
         if(method==='thread/resume'&&options.external)throw Object.assign(Error('thread already has an active writer'),{code:-32600});
-        return {thread:{id:nativeId,cwd:'C:\\work'},cwd:'C:\\work'};
+        return {thread:{id:nativeId,cwd:'C:\\work'},cwd:'C:\\work',approvalsReviewer:options.reviewer||'user'};
       }
       if(method==='thread/queue/list')return {data:options.queued?.()||[]};
       if(method==='thread/queue/add'){
@@ -25,6 +25,7 @@ function fixture(options={}){
         if(options.ambiguous)throw Error('connection lost after write');
         return {turn:{id:'native-turn-id'}};
       }
+      if(method==='thread/settings/update')return {};
       throw Error('Unexpected RPC '+method);
     },async close(){flags.closed++;}};
   };
@@ -106,10 +107,11 @@ test('passes provider-verified native policy to the approval card',async()=>{
 
 test('room-owned Codex resume selects auto reviewer while retaining native deny and read-only policy',async()=>{
  const policy={approvalPolicy:'never',sandboxMode:'read-only',approvalsReviewer:'guardian_subagent'};
- const f=fixture({verifyThread:async()=>({...binding,verified:true,capabilities:{nativeAccess:policy}})});
- await f.adapter.send(binding,binding,prompt,requestId,{toolApproval:'auto'});
+ const f=fixture({reviewer:'user',verifyThread:async()=>({...binding,verified:true,capabilities:{nativeAccess:policy}})});
+ await f.adapter.send(binding,binding,prompt,requestId,{toolApproval:'auto',onPrepared:async()=>{}});
  assert.deepEqual(f.calls.find(c=>c.method==='thread/resume').params,{threadId:nativeId,excludeTurns:true,approvalPolicy:'never',sandbox:'read-only'});
  assert.deepEqual(f.calls.find(c=>c.method==='turn/start').params,{threadId:nativeId,clientUserMessageId:f.calls.find(c=>c.method==='turn/start').params.clientUserMessageId,input:[{type:'text',text:prompt}],approvalsReviewer:'auto_review'});
+ assert.deepEqual(f.calls.find(c=>c.method==='thread/settings/update').params,{threadId:nativeId,approvalsReviewer:'user'});
  const client=f.client();
  assert.deepEqual(await client.onRequest('item/commandExecution/requestApproval',{threadId:nativeId,turnId:'turn',itemId:'tool',command:'git status',cwd:binding.cwd},1),{decision:'decline'});
  await f.adapter.close();
@@ -118,7 +120,7 @@ test('room-owned Codex resume selects auto reviewer while retaining native deny 
 test('switching a room-owned Codex delivery back from auto leaves no reviewer override on resume',async()=>{
  let reviewer='user';
  const f=fixture({verifyThread:async()=>({...binding,verified:true,capabilities:{nativeAccess:{approvalPolicy:'on-request',approvalsReviewer:reviewer}}})});
- await f.adapter.send(binding,binding,prompt,requestId,{toolApproval:'auto'});
+ await f.adapter.send(binding,binding,prompt,requestId,{toolApproval:'auto',onPrepared:async()=>{}});
  reviewer='auto_review'; // Native state may reflect the prior Room turn.
  await f.adapter.send(binding,binding,prompt,randomUUID(),{toolApproval:'inherit'});
  const resumes=f.calls.filter(c=>c.method==='thread/resume');

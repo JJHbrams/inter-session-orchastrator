@@ -11,6 +11,7 @@ const same = (binding,session) => binding?.provider==='codex' && session?.provid
 const refusal = (reasonCode,reason,extra={}) => ({ok:false,reasonCode,reason,...extra});
 const ownsElsewhere = error => error?.code===-32600 && /already has an active writer/i.test(error.message);
 const methods = new Set(['item/commandExecution/requestApproval','item/fileChange/requestApproval']);
+const reviewers = new Set(['user','auto_review','guardian_subagent']);
 const pendingReason='원래 Codex 대화의 대기열에 접수됐어. 해당 대화가 요청을 처리하면 답변을 가져올게.';
 
 export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyThread=verifyCodexThread,
@@ -82,10 +83,30 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
       if(access?.sandboxMode==='read-only')params.sandbox='read-only';
       const resumed=await job.rpc.request('thread/resume',params);
       if(resumed.thread?.id!==id||codexCwdKey(resumed.cwd)!==codexCwdKey(cwd))throw Error('Codex 대화의 작업 폴더가 달라졌어.');
+      job.originalReviewer=reviewers.has(resumed.approvalsReviewer)?resumed.approvalsReviewer:null;
       job.owner=true;
     }catch(error){if(!ownsElsewhere(error))throw error;}
   }
-  async function observe(binding,session,prompt,requestId,receipt,toolApproval='inherit') {
+  async function restoreReviewer(job, reviewer,{force=false}={}) {
+    if(!reviewers.has(reviewer))return true;
+    if(!job.owner)await acquire(job);
+    if(!job.owner)return false;
+    // Do not overwrite a later explicit native choice. The only outstanding
+    // setting this adapter itself can safely undo is `auto_review`.
+    if(!force&&!job.reviewerOverridePending&&(job.originalReviewer!=='auto_review'||reviewer==='auto_review'))return true;
+    await job.rpc.request('thread/settings/update',{threadId:job.receipt.nativeId,approvalsReviewer:reviewer});
+    job.reviewerOverridePending=false;
+    return true;
+  }
+  async function restoreReceipt(receipt,prompt,toolApproval,onReviewerRestored=null) {
+    if(!reviewers.has(receipt?.reviewerRestore))return true;
+    let job=jobs.get(receipt.operationId);
+    if(!job){job=newJob(receipt,prompt,toolApproval);jobs.set(receipt.operationId,job);}
+    const restored=await restoreReviewer(job,receipt.reviewerRestore);
+    if(restored){delete receipt.reviewerRestore;await onReviewerRestored?.(receipt);}
+    return restored;
+  }
+  async function observe(binding,session,prompt,requestId,receipt,toolApproval='inherit',onReviewerRestored=null) {
     if(!same(binding,session)||receipt?.transport!=='codex-direct'||receipt.requestId!==requestId||
       receipt.nativeId!==nativeId(binding)||receipt.cwd!==binding.cwd||receipt.payloadFingerprint!==hash(prompt)||
       !receipt.operationId||!receipt.leaseToken)return refusal('identity_changed','Codex 요청의 원래 전송 기록을 확인할 수 없어.');
@@ -93,14 +114,19 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
     let job=jobs.get(receipt.operationId);
     if(job)job.receipt=receipt;
     if(found?.status==='completed'){
+      if(!await restoreReceipt(receipt,prompt,toolApproval,onReviewerRestored))return refusal('native_reviewer_restore_pending','Codex 원래 승인 검토 설정 복구를 기다리고 있어.',{receipt,stage:'unknown'});
       if(job)await dispose(job);
       return {ok:true,stage:'reply',receipt:{...receipt,nativeTurnId:found.turnId},reply:{body:found.body,turnId:receipt.operationId,itemIds:found.itemIds}};
     }
     if(found?.status==='failed'){
+      if(!await restoreReceipt(receipt,prompt,toolApproval,onReviewerRestored))return refusal('native_reviewer_restore_pending','Codex 원래 승인 검토 설정 복구를 기다리고 있어.',{receipt,stage:'unknown'});
       if(job)await dispose(job);
       return refusal('codex_turn_failed','Codex 원래 대화에서 이 요청의 실행이 중단되었거나 실패했어.',{receipt,terminalTurnId:found.turnId});
     }
-    if(found?.status==='started')return {ok:true,stage:'turn_started',receipt};
+    if(found?.status==='started'){
+      if(!await restoreReceipt(receipt,prompt,toolApproval,onReviewerRestored))return refusal('native_reviewer_restore_pending','Codex 원래 승인 검토 설정 복구를 기다리고 있어.',{receipt,stage:'unknown'});
+      return {ok:true,stage:'turn_started',receipt};
+    }
     // A different app may own the conversation until its window exits. Only resume the
     // existing queued item on release, never append it again (including after restart).
     if(!job){job=newJob(receipt,prompt,toolApproval);jobs.set(receipt.operationId,job);}
@@ -122,8 +148,8 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
     if(!receipt.queuedSubmissionId)return refusal('native_admission_unknown','Codex 접수 결과를 확인하는 중이야.',{receipt,stage:'unknown'});
     return {ok:true,stage:'input_accepted',receipt,reason:pendingReason};
   }
-  async function send(binding,session,prompt,requestId,{receipt=null,onPrepared=null,observeOnly=false,toolApproval='inherit'}={}) {
-    if(observeOnly||receipt)return observe(binding,session,prompt,requestId,receipt,toolApproval);
+  async function send(binding,session,prompt,requestId,{receipt=null,onPrepared=null,onReviewerRestored=null,observeOnly=false,toolApproval='inherit'}={}) {
+    if(observeOnly||receipt)return observe(binding,session,prompt,requestId,receipt,toolApproval,onReviewerRestored);
     const ready=await preflight(binding,session);
     if(!ready.ok)return ready;
     if(!requestId||typeof prompt!=='string'||!prompt.trim())return refusal('invalid_request','빈 Codex 요청이야.');
@@ -136,18 +162,19 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
       if(read.thread?.id!==prepared.nativeId||codexCwdKey(read.thread.cwd)!==codexCwdKey(prepared.cwd))throw Error('Codex 대화 ID 또는 작업 폴더가 일치하지 않아.');
       await acquire(job);
       Object.assign(prepared,job.receipt);
+      if(toolApproval==='auto'&&reviewers.has(job.originalReviewer)&&typeof onPrepared==='function')prepared.reviewerRestore=job.originalReviewer;
       await onPrepared?.(prepared);
       jobs.set(prepared.operationId,job);
       submitting=true;
       if(job.owner){
-        // Local protocol schema advertises approvalsReviewer on TurnStartParams.
-        // Scope auto to this verified Room-owned turn rather than mutating the
-        // resumed thread's future reviewer policy.
         const params={threadId:prepared.nativeId,clientUserMessageId:prepared.operationId,input:[{type:'text',text:prompt}]};
-        if(toolApproval==='auto')params.approvalsReviewer='auto_review';
+        if(prepared.reviewerRestore)params.approvalsReviewer='auto_review';
+        if(prepared.reviewerRestore)job.reviewerOverridePending=true;
         const started=await job.rpc.request('turn/start',params);
         if(!started?.turn?.id)throw Error('Codex 원래 요청의 시작을 확인하지 못했어.');
         job.receipt={...prepared,nativeTurnId:started.turn.id};
+        if(!await restoreReviewer(job,prepared.reviewerRestore,{force:true}))throw Error('Codex 원래 승인 검토 설정 복구를 시작하지 못했어.');
+        if(job.receipt.reviewerRestore){delete job.receipt.reviewerRestore;await onReviewerRestored?.(job.receipt);}
       }else{
         const result=await job.rpc.request('thread/queue/add',{threadId:prepared.nativeId,clientUserMessageId:prepared.operationId,input:[{type:'text',text:prompt}]});
         const submission=result?.queuedSubmission;

@@ -67,3 +67,11 @@ test('a created Codex participant retains its selected policy through reconcile 
  assert.throws(()=>f.service.create(f.room.id,{...req,provider:'claude'}),/conflict/);
  f.store.db.close();
 });
+
+test('new Codex creation durably latches and clears its reviewer restore callback',async()=>{
+ const f=fixture(()=>({status:'pending',handle:'thread'}));f.launcher.createOperationId=()=> 'codex-direct:aa361f81-d499-4f0a-877d-bbd614616de7';
+ f.launcher.launch=async input=>{await input.onCreated('thread');await input.onReviewerPrepared({threadId:'thread',reviewerRestore:'user'});assert.equal(f.service.get(f.room.id,f.service.forRoom(f.room.id)[0].id).reviewerRestore,'user');return {status:'pending',handle:'thread'}};
+ const made=await f.service.create(f.room.id,{provider:'codex',cwd:f.cwd,requestKey:'reviewer',initialPrompt:'first',toolApproval:'auto'});
+ f.launcher.reconcile=async input=>{assert.deepEqual(input.pendingReviewerRestore,{threadId:'thread',reviewerRestore:'user'});await input.onReviewerRestored({threadId:'thread'});return {status:'pending',handle:'thread'}};
+ await f.service.reconcile(f.room.id,made.id);assert.equal(f.service.get(f.room.id,made.id).reviewerRestore,null);f.store.db.close();
+});

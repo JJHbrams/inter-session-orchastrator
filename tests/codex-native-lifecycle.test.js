@@ -90,12 +90,12 @@ test('blank initial prompts retain empty-thread compatibility and inherit native
   assert.deepEqual(calls.map(call=>call.method),['thread/start','thread/name/set','close']);
 });
 
-test('new Codex session selects auto reviewer but keeps host approval requests denied',async()=>{
+test('blank new Codex session does not persist an auto reviewer',async()=>{
   const id=randomUUID(),cwd=process.cwd(),calls=[];
   const connect=options=>({async request(method,params){
     calls.push({method,params});
     if(method==='thread/start'){
-      assert.deepEqual(params,{cwd,ephemeral:false,approvalsReviewer:'auto_review'});
+      assert.deepEqual(params,{cwd,ephemeral:false});
       assert.deepEqual(await options.onRequest('item/commandExecution/requestApproval'),{decision:'decline'});
       return {thread:{id,cwd}};
     }
@@ -105,6 +105,23 @@ test('new Codex session selects auto reviewer but keeps host approval requests d
   const launcher=createCodexSessionLauncher({connect,verify:async input=>({...input,handle:input.nativeId,verified:true})});
   const result=await launcher.launch({provider:'codex',cwd,operationId:'codex-direct:40a8c504-9435-4ab0-9e81-4464eab70a18',toolApproval:'auto'});
   assert.equal(result.status,'ready');assert.deepEqual(calls.map(call=>call.method),['thread/start','thread/name/set']);
+});
+
+test('initial auto prompt restores the captured native reviewer after starting',async()=>{
+  const id=randomUUID(),cwd=process.cwd(),calls=[],prepared=[],restored=[];
+  const connect=()=>({async request(method,params){
+    calls.push({method,params});
+    if(method==='thread/start')return {thread:{id,cwd},approvalsReviewer:'user'};
+    if(method==='thread/name/set')return {};
+    if(method==='thread/settings/update')return {};
+    if(method==='turn/start')return {turn:{id:'first'}};
+    throw Error('unexpected '+method);
+  },async close(){}});
+  const launcher=createCodexSessionLauncher({connect,verify:async input=>({...input,handle:input.nativeId,verified:true}),findTurn:()=>({status:'completed',turnId:'first'})});
+  const result=await launcher.launch({provider:'codex',cwd,operationId:'codex-direct:1db86ec1-c1eb-4d96-bbcd-7d4cfc94e2de',initialPrompt:'first',toolApproval:'auto',onReviewerPrepared:value=>prepared.push(value),onReviewerRestored:value=>restored.push(value)});
+  assert.equal(result.status,'ready');
+  assert.deepEqual(prepared,[{threadId:id,reviewerRestore:'user'}]);assert.deepEqual(restored,[{threadId:id}]);
+  assert.deepEqual(calls.filter(c=>c.method==='thread/settings/update').map(c=>c.params),[{threadId:id,approvalsReviewer:'auto_review'},{threadId:id,approvalsReviewer:'user'}]);
 });
 
 test('a fresh launcher never makes a named empty, unrelated, or failed initial turn ready',async()=>{
