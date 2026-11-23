@@ -25,10 +25,24 @@ test('a supplied initial prompt is one exact CLI argument under the native appro
 
 test('an explicit decline keeps native allowed tools and rejects further approval prompts',async()=>{
  const calls=[],prompt='Use no host tools.';
- const launcher=createClaudeSessionLauncher({spawnProcess:(_command,args)=>{calls.push(args);return child()},verify:async()=>binding,verifyInitialPrompt:async()=>true});
+ const launcher=createClaudeSessionLauncher({spawnProcess:(_command,args)=>{calls.push(args);return child()},verify:async()=>binding,verifyInitialPrompt:async()=>true,permissionPolicy:async()=>({allowAuto:true})});
  await launcher.launch({provider:'claude',cwd:'C:/work',operationId:id,initialPrompt:prompt,toolApproval:'decline'});
  assert.deepEqual(calls[0],['--print','--session-id',id,'--permission-prompts','none','--',prompt]);
  assert.equal(calls[0].includes('--tools'),false);
+});
+
+test('new Claude session does not override a restrictive project permission mode',async()=>{
+ const calls=[],prompt='Keep plan mode.';
+ const launcher=createClaudeSessionLauncher({spawnProcess:(_command,args)=>{calls.push(args);return child()},verify:async()=>binding,verifyInitialPrompt:async()=>true,permissionPolicy:async()=>({allowAuto:false,reason:'restrictive_native_mode'})});
+ await launcher.launch({provider:'claude',cwd:'C:/work',operationId:id,initialPrompt:prompt,toolApproval:'auto'});
+ assert.deepEqual(calls[0],['--print','--session-id',id,'--',prompt]);
+});
+
+test('an explicit auto choice uses Claude native automatic permission mode',async()=>{
+ const calls=[],prompt='Run the room-owned task.';
+ const launcher=createClaudeSessionLauncher({spawnProcess:(_command,args)=>{calls.push(args);return child()},verify:async()=>binding,verifyInitialPrompt:async()=>true,permissionPolicy:async()=>({allowAuto:true})});
+ await launcher.launch({provider:'claude',cwd:'C:/work',operationId:id,initialPrompt:prompt,toolApproval:'auto'});
+ assert.deepEqual(calls[0],['--print','--session-id',id,'--permission-mode','auto','--',prompt]);
 });
 
 test('option-like first user text is protected by the end-of-options delimiter',async()=>{

@@ -14,3 +14,10 @@ test('native access uses the last matching turn of the verified thread, sanitizi
  assert.deepEqual(nativeAccessFromThread(row,home,'different',cwd,x=>x),{approvalPolicy:'on-request',sandboxMode:'managed'});
  assert.equal(nativeAccessFromThread({},home,id,cwd,x=>x),null);
 });
+
+test('native access preserves the official user reviewer value',()=>{
+ const home=mkdtempSync(join(tmpdir(),'sr-access-')),sessions=join(home,'sessions'),cwd='test-workspace',id='thread-id';
+ mkdirSync(sessions);const path=join(sessions,'rollout.jsonl');
+ writeFileSync(path,[JSON.stringify({type:'session_meta',payload:{id,cwd}}),JSON.stringify({type:'turn_context',payload:{cwd,approvals_reviewer:'user'}})].join('\n')+'\n');
+ assert.deepEqual(nativeAccessFromThread({rollout_path:path},home,id,cwd,x=>x),{approvalPolicy:null,sandboxMode:null,approvalsReviewer:'user'});
+});

@@ -29,3 +29,20 @@ test('never trusts another process, iframe, navigation, or origin',()=>{
  mainFrame.url='https://example.test/';assert.equal(trusted(good),false);mainFrame.url=`${origin}/`;
  contents.getURL=()=> 'https://example.test/';assert.equal(trusted(good),false);contents.getURL=()=>`${origin}/`;
 });
+
+test('the main window can set room permissions through settings and invitation routes',()=>{
+ const room='/api/rooms/123e4567-e89b-42d3-a456-426614174000';
+ const orcaPath=room+'/sessions/123e4567-e89b-42d3-a456-426614174001/orca-permission';
+ for(const method of ['GET','POST']){
+  assert.equal(trusted(request(method,orcaPath)),token);
+  assert.equal(trusted(request(method,orcaPath+'?other=1')),false);
+  assert.equal(trusted(request(method,orcaPath,{frame:{url:origin+'/report'}})),false);
+ }
+ for(const path of [room+'/tool-approval', room+'/sessions/123e4567-e89b-42d3-a456-426614174001/tool-approval',
+  room+'/join', room+'/sessions/create', '/api/sessions/codex-direct','/api/sessions/claude-direct','/api/sessions/native-chat']){
+  assert.equal(trusted(request('POST',path)),token);
+  assert.equal(trusted(request('POST',path,{webContentsId:99})),false);
+  assert.equal(trusted(request('GET',path)),false);
+  assert.equal(trusted(request('POST',path+'/extra')),false);
+ }
+});

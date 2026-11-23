@@ -48,6 +48,7 @@ export function createCodexSessionLauncher({codexHome=defaultCodexHome(), connec
         const params={cwd:input.cwd,ephemeral:false};
         if(input.model)params.model=input.model;
         if(input.effort)params.config={model_reasoning_effort:input.effort};
+        if(input.toolApproval==='auto')params.approvalsReviewer='auto_review';
         const {thread}=await rpc.request('thread/start',params);
         if(!uuid.test(thread?.id||'')||codexCwdKey(thread.cwd)!==codexCwdKey(input.cwd))throw Error('새 Codex 대화 ID 또는 작업 폴더가 요청과 달라.');
         input.onCreated?.(thread.id);

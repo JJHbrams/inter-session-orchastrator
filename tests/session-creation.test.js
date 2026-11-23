@@ -25,6 +25,10 @@ test('treats whitespace-only first prompts as empty, bounds content, and conflic
  f.launcher.createOperationId=()=>`1234567890123-${'b'.repeat(32)}`;
  await f.service.create(f.room.id,{...legacy,toolApproval:'decline'});
  assert.throws(()=>f.service.create(f.room.id,{...legacy,toolApproval:'inherit',initialPrompt:'decline'}),/conflict/);
+ const policy={...base,requestKey:'policy-only'};
+ f.launcher.createOperationId=()=>`1234567890123-${'c'.repeat(32)}`;
+ await f.service.create(f.room.id,{...policy,toolApproval:'auto'});
+ assert.throws(()=>f.service.create(f.room.id,{...policy,toolApproval:'inherit'}),/conflict/);
  assert.throws(()=>f.service.create(f.room.id,{...base,initialPrompt:'actual role'}),/conflict/);
  assert.throws(()=>f.service.create(f.room.id,{...base,requestKey:'too-long',initialPrompt:'x'.repeat(8001)}),/8000/);
  f.store.db.close();

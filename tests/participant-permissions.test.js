@@ -98,6 +98,16 @@ test('provider-advertised session approval requires an explicit protected decisi
   assert.equal((await basic).reasonCode,'permission_policy_declined');
   broker.close();
 });
+test('native auto still leaves provider escalations pending for an operator decision',async()=>{
+ const nativeOwner={...owner,effective_tool_approval:'auto',native_auto_capable:true};
+ const broker=new ParticipantPermissions(()=>nativeOwner);
+ const waiting=broker.request({...request,provider:'codex'});
+ const [card]=broker.forRoom('room');
+ assert.ok(card);
+ assert.equal(broker.decide('room',card.id,true),true);
+ assert.equal(await waiting,true);
+ broker.close();
+});
 test('Claude native rule is available only for the exact provider suggestion and is returned unchanged',async()=>{
  const broker=new ParticipantPermissions(()=>owner);
  const update={type:'addRules',behavior:'allow',destination:'localSettings',rules:[{toolName:'Bash',ruleContent:'git status --short'}]};

@@ -23,8 +23,8 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
     return found?.verified&&found.incarnation===binding.incarnation&&found.handle===binding.handle?
       {ok:true,nativeAccess:found.capabilities?.nativeAccess,incarnation:found.incarnation}:refusal('identity_changed',found?.reason||'원래 Codex 대화를 다시 확인하지 못했어.');
   }
-  function newJob(receipt,prompt) {
-    const job={receipt,prompt,turnId:null,commands:new Map(),controller:new AbortController(),nextCheck:0,owner:false};
+  function newJob(receipt,prompt,toolApproval='inherit') {
+    const job={receipt,prompt,toolApproval,turnId:null,commands:new Map(),controller:new AbortController(),nextCheck:0,owner:false};
     const onNotification=(method,p)=>{
       if(p?.threadId!==receipt.nativeId)return;
       const item=p.item;
@@ -77,14 +77,15 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
       const access=verified.capabilities?.nativeAccess;
       const params={threadId:id,excludeTurns:true};
       if(['untrusted','on-request','on-failure','never'].includes(access?.approvalPolicy))params.approvalPolicy=access.approvalPolicy;
-      if(['auto_review','guardian_subagent'].includes(access?.approvalsReviewer))params.approvalsReviewer=access.approvalsReviewer;
+      // Do not set a reviewer on resume.  That setting is thread-scoped and can
+      // outlive this Room delivery; auto is supplied only on owned turn/start.
       if(access?.sandboxMode==='read-only')params.sandbox='read-only';
       const resumed=await job.rpc.request('thread/resume',params);
       if(resumed.thread?.id!==id||codexCwdKey(resumed.cwd)!==codexCwdKey(cwd))throw Error('Codex 대화의 작업 폴더가 달라졌어.');
       job.owner=true;
     }catch(error){if(!ownsElsewhere(error))throw error;}
   }
-  async function observe(binding,session,prompt,requestId,receipt) {
+  async function observe(binding,session,prompt,requestId,receipt,toolApproval='inherit') {
     if(!same(binding,session)||receipt?.transport!=='codex-direct'||receipt.requestId!==requestId||
       receipt.nativeId!==nativeId(binding)||receipt.cwd!==binding.cwd||receipt.payloadFingerprint!==hash(prompt)||
       !receipt.operationId||!receipt.leaseToken)return refusal('identity_changed','Codex 요청의 원래 전송 기록을 확인할 수 없어.');
@@ -102,7 +103,7 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
     if(found?.status==='started')return {ok:true,stage:'turn_started',receipt};
     // A different app may own the conversation until its window exits. Only resume the
     // existing queued item on release, never append it again (including after restart).
-    if(!job){job=newJob(receipt,prompt);jobs.set(receipt.operationId,job);}
+    if(!job){job=newJob(receipt,prompt,toolApproval);jobs.set(receipt.operationId,job);}
     if((!job.owner || !receipt.queuedSubmissionId) && clock()>=job.nextCheck){
       job.nextCheck=clock()+10_000;
       try{
@@ -121,14 +122,14 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
     if(!receipt.queuedSubmissionId)return refusal('native_admission_unknown','Codex 접수 결과를 확인하는 중이야.',{receipt,stage:'unknown'});
     return {ok:true,stage:'input_accepted',receipt,reason:pendingReason};
   }
-  async function send(binding,session,prompt,requestId,{receipt=null,onPrepared=null,observeOnly=false}={}) {
-    if(observeOnly||receipt)return observe(binding,session,prompt,requestId,receipt);
+  async function send(binding,session,prompt,requestId,{receipt=null,onPrepared=null,observeOnly=false,toolApproval='inherit'}={}) {
+    if(observeOnly||receipt)return observe(binding,session,prompt,requestId,receipt,toolApproval);
     const ready=await preflight(binding,session);
     if(!ready.ok)return ready;
     if(!requestId||typeof prompt!=='string'||!prompt.trim())return refusal('invalid_request','빈 Codex 요청이야.');
     const prepared={transport:'codex-direct',nativeId:nativeId(binding),cwd:binding.cwd,requestId,operationId:randomUUID(),payloadFingerprint:hash(prompt),leaseToken:randomUUID(),incarnation:ready.incarnation,
       ...(ready.nativeAccess?{nativeAccess:ready.nativeAccess}:{})};
-    const job=newJob(prepared,prompt);
+    const job=newJob(prepared,prompt,toolApproval);
     let submitting=false;
     try{
       const read=await job.rpc.request('thread/read',{threadId:prepared.nativeId,includeTurns:false});
@@ -138,10 +139,21 @@ export function createCodexSessionAdapter({codexHome=defaultCodexHome(),verifyTh
       await onPrepared?.(prepared);
       jobs.set(prepared.operationId,job);
       submitting=true;
-      const result=await job.rpc.request('thread/queue/add',{threadId:prepared.nativeId,clientUserMessageId:prepared.operationId,input:[{type:'text',text:prompt}]});
-      const submission=result?.queuedSubmission;
-      if(!submission?.id||submission.clientUserMessageId!==prepared.operationId)throw Error('Codex 대기열 접수 ID를 확인하지 못했어.');
-      job.receipt={...prepared,queuedSubmissionId:submission.id};
+      if(job.owner){
+        // Local protocol schema advertises approvalsReviewer on TurnStartParams.
+        // Scope auto to this verified Room-owned turn rather than mutating the
+        // resumed thread's future reviewer policy.
+        const params={threadId:prepared.nativeId,clientUserMessageId:prepared.operationId,input:[{type:'text',text:prompt}]};
+        if(toolApproval==='auto')params.approvalsReviewer='auto_review';
+        const started=await job.rpc.request('turn/start',params);
+        if(!started?.turn?.id)throw Error('Codex 원래 요청의 시작을 확인하지 못했어.');
+        job.receipt={...prepared,nativeTurnId:started.turn.id};
+      }else{
+        const result=await job.rpc.request('thread/queue/add',{threadId:prepared.nativeId,clientUserMessageId:prepared.operationId,input:[{type:'text',text:prompt}]});
+        const submission=result?.queuedSubmission;
+        if(!submission?.id||submission.clientUserMessageId!==prepared.operationId)throw Error('Codex 대기열 접수 ID를 확인하지 못했어.');
+        job.receipt={...prepared,queuedSubmissionId:submission.id};
+      }
       return {ok:true,stage:'input_accepted',receipt:job.receipt};
     }catch(error){
       if(!submitting){await dispose(job);return {ok:false,notRecorded:true,reason:error.message};}

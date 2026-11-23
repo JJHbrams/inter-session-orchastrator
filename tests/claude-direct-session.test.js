@@ -96,6 +96,25 @@ test('direct resume brokers host permission decisions and echoes only the origin
  assert.deepEqual(JSON.parse(lines[1]),{type:'control_response',response:{subtype:'success',request_id:controlId,response:{behavior:'allow',updatedInput:originalInput}}});
  h.children[0].finish();
 });
+test('room-owned direct resume selects native auto without auto-accepting a host control request',async()=>{
+ const config=await root(),asked=[],h=harness(config,{requestPermission:async request=>{asked.push(request);return false;},permissionPolicy:async()=>({allowAuto:true})}),binding=await h.adapter.verify(h.input);
+ await h.adapter.send(binding,h.input,'original request body',h.requestId,{toolApproval:'auto'});
+ assert.deepEqual(h.calls[0].args.slice(-2),['--permission-mode','auto']);
+ const controlId=randomUUID(),input={command:'git status --short'};
+ h.children[0].stdout.write(JSON.stringify({type:'control_request',request_id:controlId,request:{subtype:'can_use_tool',tool_name:'Bash',input}})+'\n');
+ await until(()=>asked.length===1);
+ const lines=await until(()=>h.children[0].input.trim().split('\n').length===2&&h.children[0].input.trim().split('\n'));
+ assert.deepEqual(JSON.parse(lines[1]),{type:'control_response',response:{subtype:'success',request_id:controlId,response:{behavior:'deny',message:'Permission denied by host.'}}});
+ h.children[0].finish();
+});
+
+test('direct resume retains a restrictive native Claude mode instead of forcing auto',async()=>{
+ const config=await root(),h=harness(config,{permissionPolicy:async()=>({allowAuto:false,reason:'restrictive_native_mode'})}),binding=await h.adapter.verify(h.input);
+ await h.adapter.send(binding,h.input,'original request body',h.requestId,{toolApproval:'auto'});
+ assert.deepEqual(h.calls[0].args.slice(-4),['--permission-prompts','host','--permission-prompt-tool','stdio']);
+ h.children[0].finish();
+});
+
 test('direct resume echoes only an exact provider-suggested native permission rule after protected approval',async()=>{
  const config=await root(),suggestion={type:'addRules',behavior:'allow',destination:'localSettings',rules:[{toolName:'Bash',ruleContent:'git status --short'}]},h=harness(config,{requestPermission:async request=>({approved:true,scope:'native-rule',updatedPermissions:[request.permissionSuggestions[0]]})}),binding=await h.adapter.verify(h.input);
  await h.adapter.send(binding,h.input,'original request body',h.requestId);

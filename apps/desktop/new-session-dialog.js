@@ -15,8 +15,8 @@ export function showNewSessionDialog({document,room,request,onChange=()=>{},crea
  const promptLabel=el('label','첫 프롬프트 / 역할 (선택)');
  promptLabel.append(initialPrompt,el('small','비우면 기본 역할로 시작해요. 추가 도구 승인이 필요한 작업은 참여 후 토론장에서 요청해 주세요.'));
  f.append(promptLabel);
- const approvalLabel=el('label','도구 승인 정책'),toolApproval=el('select');toolApproval.name='toolApproval';for(const [value,label] of [['inherit','기본 권한 적용 · 필요할 때 묻기'],['decline','기본 권한 적용 · 추가 요청 거부']]){const option=el('option',label);option.value=value;toolApproval.append(option)}approvalLabel.append(toolApproval,el('small','새 세션은 선택한 앱의 기본 권한을 적용해요. 추가 도구 승인을 전달할지 거부할지 선택해요.'));f.append(approvalLabel);const picker=attachDirectoryPicker(cwd),pickerAvailable=!picker.disabled;
- toolApproval.value=creation?.toolApproval||'inherit';
+ const approvalLabel=el('label','도구 승인 정책'),toolApproval=el('select');toolApproval.name='toolApproval';for(const [value,label] of [['room','토론장 기본값 따르기'],['inherit','원래 세션 권한 따르기'],['auto','자동 모드 사용'],['decline','추가 승인 요청 거부']]){const option=el('option',label);option.value=value;toolApproval.append(option)}approvalLabel.append(toolApproval,el('small','Claude·Codex 원래 앱이 도구를 판단해요. 이 방으로 전달된 승인 요청만 카드로 보여요.'));f.append(approvalLabel);const picker=attachDirectoryPicker(cwd),pickerAvailable=!picker.disabled;
+ toolApproval.value=creation?.toolApproval||'room';
  const status=el('p',null,'session-create-status'),message=el('p',null,'form-error');status.setAttribute('role','status');message.setAttribute('role','alert');f.append(status,message);
  const menu=el('menu'),cancel=el('button','취소'),fresh=el('button','별도 새 세션 만들기'),submit=el('button','세션 만들기','accent');
  cancel.type=fresh.type='button';submit.type='submit';menu.append(cancel,fresh,submit);f.append(menu);
@@ -54,7 +54,7 @@ export function showNewSessionDialog({document,room,request,onChange=()=>{},crea
     record=current.sessionCreations?.find(item=>item.id===record.id)||record;
    }else{
     const path=record?`/api/rooms/${room.id}/session-creations/${record.id}/reconcile`:`/api/rooms/${room.id}/sessions/create`;
-    const payload=record?{}:{provider:provider.value,cwd:cwd.value.trim(),requestKey,initialPrompt:initialPrompt.value.trim()?initialPrompt.value:DEFAULT_INITIAL_PROMPT,toolApproval:toolApproval.value};
+    const payload=record?{}:{provider:provider.value,cwd:cwd.value.trim(),requestKey,initialPrompt:initialPrompt.value.trim()?initialPrompt.value:DEFAULT_INITIAL_PROMPT,...(toolApproval.value==='room'?{}:{toolApproval:toolApproval.value})};
     record=await request(path,{method:'POST',body:JSON.stringify(payload)});
    }
    checks++;await onChange(record);

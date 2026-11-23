@@ -34,13 +34,15 @@ export class ParticipantDispatcher {
   eligible() {
     const roomCwd = this.store.db.prepare('PRAGMA table_info(rooms)').all().some(column => column.name === 'cwd') ? ',r.cwd AS room_cwd' : '';
     return this.store.db.prepare(`SELECT d.*,m.room_id,m.body,mb.session_id,s.provider,s.native_id,s.cwd,b.handle,b.incarnation,b.capabilities,b.mode,b.verified_at${roomCwd},
-      mb.role,mb.read_only,mb.automatic_input,r.archived_at,r.paused_at
+      mb.role,mb.read_only,mb.automatic_input,mb.tool_approval AS member_tool_approval,r.tool_approval AS room_tool_approval,r.archived_at,r.paused_at
       FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN memberships mb ON mb.id=d.membership_id
       JOIN sessions s ON s.id=mb.session_id JOIN bindings b ON b.id=d.binding_id JOIN rooms r ON r.id=m.room_id
       WHERE d.state='queued' AND d.kind IN ('followup','steer') AND mb.left_at IS NULL AND mb.read_only=0
       AND mb.role<>'chair' AND r.archived_at IS NULL AND r.paused_at IS NULL AND b.active=1 ORDER BY d.created_at,d.rowid`).all()
       .filter(row => (!this.debates||this.debates.canDispatch(row.message_id))).filter(row => { try { const caps=JSON.parse(row.capabilities || '{}'); return caps.transport==='codex-direct' ? !!(row.automatic_input===null||row.automatic_input===undefined?caps.automaticInput:row.automatic_input) : !!caps.automaticInput; } catch { return false; } });
   }
+
+  toolApproval(row) { return row.tool_approval??(row.member_tool_approval==null||row.member_tool_approval==='room' ? row.room_tool_approval||'inherit' : row.member_tool_approval); }
 
   config(row) {
     const existing = this.store.db.prepare('SELECT * FROM registrations WHERE room_id=? AND session_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1').get(row.room_id, row.session_id);
@@ -117,19 +119,19 @@ export class ParticipantDispatcher {
     const ownerKey=claudeDirect(row) && ownerBlocks ? JSON.stringify([row.session_id,row.binding_id,allowDreyPeer]) : null;
     let readiness = ownerKey && ownerBlocks.get(ownerKey);
     if(!readiness){
-      readiness=await this.adapter.preflight(row,row,{confirmedComposer,allowDreyPeer,completedPrompts:this.completedPrompts(row)});
+      readiness=await this.adapter.preflight(row,row,{confirmedComposer,allowDreyPeer,completedPrompts:this.completedPrompts(row),toolApproval:this.toolApproval(row)});
       if(ownerKey && !readiness.ok && ['native_session_busy','native_owner_unverified'].includes(readiness.reasonCode)){
         ownerBlocks.set(ownerKey,readiness);
       }
     }
     if(nativeChat(row)&&readiness.reasonCode==='identity_changed'&&this.adapter.reconnect){
-      const verified=await this.adapter.reconnect(row,row);
+      const verified=await this.adapter.reconnect(row,row,{toolApproval:this.toolApproval(row)});
       if(verified?.verified){
         this.store.reconnectNativeSession(row.session_id,row.binding_id,verified);
         const refreshed=this.eligible().find(candidate=>candidate.id===row.id);
         if(!refreshed)return {deliveryId:row.id,state:'skipped',message:'reconnected request is no longer eligible'};
         row=refreshed;
-        readiness=await this.adapter.preflight(row,row);
+        readiness=await this.adapter.preflight(row,row,{toolApproval:this.toolApproval(row)});
       }
     }
     if (!readiness.ok){
@@ -160,7 +162,7 @@ export class ParticipantDispatcher {
     try{this.debates?.reactive?.beforeParticipantDelivery(row,record.host_request_id);}
     catch(error){return this.notSent(row,record,error.message);}
     try {
-      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { confirmedComposer, allowDreyPeer:claudeDirect(row)&&row.live_peer_eligible===1, completedPrompts:this.completedPrompts(row), receipt:JSON.parse(record.receipt_json||'null'), onPrepared:receipt=>{this.store.dispatchEligibility(row.id);this.persistReceipt(record,receipt);} });
+      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { confirmedComposer, allowDreyPeer:claudeDirect(row)&&row.live_peer_eligible===1, completedPrompts:this.completedPrompts(row), toolApproval:this.toolApproval(row), receipt:JSON.parse(record.receipt_json||'null'), onPrepared:receipt=>{this.store.dispatchEligibility(row.id);this.persistReceipt(record,receipt);} });
       if(nativeChat(row)||directNative(row)) return this.nativeResult(row,record,{...result,initialSend:true});
       if (!result.ok){if(!result.receipt)return this.notSent(row,record,result.reason);return this.record(row,record,'unknown',result.reason,result.receipt);}
       const kind = result.stage === 'turn_started' ? 'turn_started' : 'host_receipt';
@@ -186,7 +188,7 @@ export class ParticipantDispatcher {
 
   async observe(row, record) {
     try {
-      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { observeOnly: true, receipt:JSON.parse(record.receipt_json||'null') });
+      const result = await this.adapter.send(row, row, record.prompt, record.host_request_id, { observeOnly: true, toolApproval:this.toolApproval(row), receipt:JSON.parse(record.receipt_json||'null') });
       if(nativeChat(row)||directNative(row)) return this.nativeResult(row,record,result);
       if (!result.ok) return this.record(row, record, 'unknown', result.reason, result.receipt);
       const kind = result.stage === 'turn_started' ? 'turn_started' : 'host_receipt';
@@ -258,9 +260,9 @@ export class ParticipantDispatcher {
 
   pendingNative() {
     return this.store.db.prepare(`SELECT d.*,m.room_id,m.body,mb.session_id,s.provider,s.native_id,s.cwd,
-      b.handle,b.incarnation,b.capabilities,b.mode,b.verified_at
+      b.handle,b.incarnation,b.capabilities,b.mode,b.verified_at,mb.tool_approval AS member_tool_approval,r.tool_approval AS room_tool_approval
       FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN memberships mb ON mb.id=d.membership_id
-      JOIN sessions s ON s.id=mb.session_id JOIN bindings b ON b.id=d.binding_id
+      JOIN sessions s ON s.id=mb.session_id JOIN bindings b ON b.id=d.binding_id JOIN rooms r ON r.id=mb.room_id
       JOIN participant_dispatches p ON p.delivery_id=d.id
       WHERE d.state IN ('submitting','accepted','running','unknown') AND b.active=1 AND mb.left_at IS NULL AND mb.read_only=0`).all().filter(row=>nativeChat(row)||directNative(row));
   }
@@ -299,7 +301,7 @@ export class ParticipantDispatcher {
   }
   async retry(roomId, deliveryId, { composerConfirmation = null } = {}) {
     const roomCwd = this.store.db.prepare('PRAGMA table_info(rooms)').all().some(column => column.name === 'cwd') ? ',r.cwd AS room_cwd' : '';
-    const find = () => this.store.db.prepare(`SELECT d.*,m.room_id,m.body,mb.session_id,s.provider,s.native_id,s.cwd,b.handle,b.incarnation,b.capabilities,b.mode,b.verified_at${roomCwd}
+    const find = () => this.store.db.prepare(`SELECT d.*,m.room_id,m.body,mb.session_id,s.provider,s.native_id,s.cwd,b.handle,b.incarnation,b.capabilities,b.mode,b.verified_at,mb.tool_approval AS member_tool_approval,r.tool_approval AS room_tool_approval${roomCwd}
       FROM deliveries d JOIN messages m ON m.id=d.message_id JOIN memberships mb ON mb.id=d.membership_id JOIN sessions s ON s.id=mb.session_id JOIN bindings b ON b.id=d.binding_id JOIN rooms r ON r.id=m.room_id WHERE d.id=? AND m.room_id=?`).get(deliveryId, roomId);
     if (composerConfirmation && this.ticking) await this.ticking;
     const row = find();
@@ -318,7 +320,7 @@ export class ParticipantDispatcher {
         this.store.db.prepare("UPDATE deliveries SET live_peer_eligible=1 WHERE id=? AND state='queued'").run(deliveryId);
         return this.dispatch({...eligible,live_peer_eligible:1});
       }
-      const readiness = await this.adapter.preflight(eligible, eligible);
+      const readiness = await this.adapter.preflight(eligible, eligible,{toolApproval:this.toolApproval(eligible)});
       if (readiness.reasonCode === 'draft_exists' && readiness.confirmedComposer) return { deliveryId, state: 'queued', message: readiness.reason, composerConfirmation: this.confirmation(eligible, readiness.confirmedComposer) };
       return readiness.ok ? this.dispatch(eligible) : { deliveryId, state: 'queued', message: readiness.reason };
     }
@@ -330,8 +332,8 @@ export class ParticipantDispatcher {
     if (!['accepted', 'running'].includes(observed.state)) return observed;
     const prior = this.store.db.prepare('SELECT * FROM participant_recoveries WHERE delivery_id=?').get(deliveryId);
     if (prior&&(!['accepted','running'].includes(prior.status)||Date.now()-Date.parse(prior.created_at)<30000))return this.recover(row,record,prior);
-    if(prior){const ready=await this.adapter.preflight(row,row);if(!ready.ok)return {...observed,message:'이전 재호출 이후 아직 작업 중이거나 작성 중인 입력이 있어. '+ready.reason};this.store.db.prepare('INSERT OR IGNORE INTO participant_recovery_history VALUES(?,?,?,?,?,?,?,?)').run(prior.host_request_id,prior.delivery_id,prior.prompt,prior.status,prior.receipt_json,prior.error,prior.created_at,prior.updated_at);this.store.db.prepare('DELETE FROM participant_recoveries WHERE delivery_id=?').run(deliveryId);}
-    const ready = await this.adapter.preflight(row, row);
+    if(prior){const ready=await this.adapter.preflight(row,row,{toolApproval:this.toolApproval(row)});if(!ready.ok)return {...observed,message:'이전 재호출 이후 아직 작업 중이거나 작성 중인 입력이 있어. '+ready.reason};this.store.db.prepare('INSERT OR IGNORE INTO participant_recovery_history VALUES(?,?,?,?,?,?,?,?)').run(prior.host_request_id,prior.delivery_id,prior.prompt,prior.status,prior.receipt_json,prior.error,prior.created_at,prior.updated_at);this.store.db.prepare('DELETE FROM participant_recoveries WHERE delivery_id=?').run(deliveryId);}
+    const ready = await this.adapter.preflight(row, row,{toolApproval:this.toolApproval(row)});
     if (!ready.ok) return { ...observed, message: `original receipt observed; recovery nudge not sent: ${ready.reason}` };
     const recovery = { delivery_id: deliveryId, host_request_id: id(), prompt: this.prompt(row,record.config_path,row.request_id)+` Recover the prior room request ${row.request_id}. Do not redo file edits or tool side effects. Find any prior answer and submit room_reply for the original request; if no prior result exists, say it is missing and ask the user instead of rerunning work.`, status: 'prepared', receipt_json: null, error: null, created_at: now(), updated_at: now() };
     this.store.db.prepare('INSERT INTO participant_recoveries VALUES(?,?,?,?,?,?,?,?)').run(...Object.values(recovery));
@@ -343,7 +345,7 @@ export class ParticipantDispatcher {
       catch(error){return this.recoveryRecord(row,recovery,'not_sent',error.message);}
     }
     try {
-      const result = await this.adapter.send(row, row, recovery.prompt, recovery.host_request_id, { observeOnly: recovery.status !== 'prepared' });
+      const result = await this.adapter.send(row, row, recovery.prompt, recovery.host_request_id, { observeOnly: recovery.status !== 'prepared',toolApproval:this.toolApproval(row) });
       if (!result.ok) return this.recoveryRecord(row, recovery, !result.receipt&&recovery.status==='prepared'?'not_sent':'unknown', result.reason, result.receipt);
       const kind = result.stage === 'turn_started' ? 'turn_started' : 'host_receipt';
       this.store.evidence(record.attempt_id, kind, 'orca-recovery', recovery.host_request_id);

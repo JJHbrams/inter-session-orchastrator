@@ -28,3 +28,19 @@ test('creation endpoint returns pending quickly, joins a verified native binding
  const state=await until(()=>f.call('api/rooms/'+f.room.id),x=>x.body.sessionCreations[0]?.status==='ready');assert.equal(f.launches,1);assert.equal(state.body.members.length,1);const member=state.body.members[0];assert.equal(member.native_id,'fresh-provider');assert.equal(member.incarnation,'qa-runtime:1');assert.equal(JSON.parse(member.capabilities).transport,'orca-native-chat');
  const again=await f.call('api/rooms/'+f.room.id+'/session-creations/'+first.body.id+'/reconcile',{});assert.equal(again.status,202);assert.equal(again.body.status,'ready');assert.equal(f.launches,1);
 });
+test('ordinary CSRF web calls cannot enable native auto policy',async t=>{
+ const f=await fixture(t);
+ const roomPolicy=await f.call('api/rooms/'+f.room.id+'/tool-approval',{toolApproval:'auto'});
+ assert.equal(roomPolicy.status,403);
+ const creation=await f.call('api/rooms/'+f.room.id+'/sessions/create',{provider:'claude',cwd:f.root,requestKey:'auto',toolApproval:'auto'});
+ assert.equal(creation.status,403);
+});
+test('ordinary clients cannot inherit room auto, while an existing creation replay remains idempotent',async t=>{
+ const f=await fixture(t),path='api/rooms/'+f.room.id+'/sessions/create',seed={provider:'claude',cwd:f.root,requestKey:'replay'};
+ assert.ok([201,202].includes((await f.call(path,seed)).status));
+ f.runtime.store.setRoomToolApproval(f.room.id,'auto');
+ assert.ok([201,202].includes((await f.call(path,seed)).status));
+ assert.equal((await f.call(path,{provider:'claude',cwd:f.root,requestKey:'new'})).status,403);
+ const registered=(await f.call('api/sessions/native-chat',{provider:'claude',nativeId:'provider-id',cwd:f.root,handle:'actor',automaticInput:true})).body;
+ assert.equal((await f.call('api/rooms/'+f.room.id+'/join',{sessionId:registered.session.id,readOnly:false})).status,403);
+});

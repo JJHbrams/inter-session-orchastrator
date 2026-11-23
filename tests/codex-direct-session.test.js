@@ -21,6 +21,10 @@ function fixture(options={}){
         if(options.ambiguous)throw Error('connection lost after write');
         return {queuedSubmission:{id:'native-queue-id',clientUserMessageId:params.clientUserMessageId}};
       }
+      if(method==='turn/start'){
+        if(options.ambiguous)throw Error('connection lost after write');
+        return {turn:{id:'native-turn-id'}};
+      }
       throw Error('Unexpected RPC '+method);
     },async close(){flags.closed++;}};
   };
@@ -29,15 +33,15 @@ function fixture(options={}){
   return {adapter,calls,flags,client:()=>client};
 }
 
-test('exact native session receives one queued input after its receipt is stored',async()=>{
+test('exact native session starts one owned turn after its receipt is stored',async()=>{
   const f=fixture();
   const result=await f.adapter.send(binding,{...binding,nativeId:undefined,native_id:nativeId},prompt,requestId,{
     onPrepared:receipt=>{assert.equal(receipt.transport,'codex-direct');assert.ok(!f.calls.some(c=>c.method==='thread/queue/add'));}});
-  assert.equal(result.stage,'input_accepted');assert.equal(result.receipt.queuedSubmissionId,'native-queue-id');
-  const added=f.calls.filter(c=>c.method==='thread/queue/add');
-  assert.equal(added.length,1);assert.equal(added[0].params.threadId,nativeId);
-  assert.equal(added[0].params.clientUserMessageId,result.receipt.operationId);
-  assert.deepEqual(added[0].params.input,[{type:'text',text:prompt}]);await f.adapter.close();
+  assert.equal(result.stage,'input_accepted');assert.equal(result.receipt.nativeTurnId,'native-turn-id');
+  const started=f.calls.filter(c=>c.method==='turn/start');
+  assert.equal(started.length,1);assert.equal(started[0].params.threadId,nativeId);
+  assert.equal(started[0].params.clientUserMessageId,result.receipt.operationId);
+  assert.deepEqual(started[0].params.input,[{type:'text',text:prompt}]);await f.adapter.close();
 });
 
 test('a restart or external writer never appends the accepted message again',async()=>{
@@ -54,8 +58,8 @@ test('a restart or external writer never appends the accepted message again',asy
   assert.equal(result.receipt.nativeTurnId,'native-turn');assert.deepEqual(second.calls,[]);
 });
 
-test('a lost native queue acknowledgment remains observe-only',async()=>{
-  const f=fixture({ambiguous:true});
+test('a lost externally-owned native queue acknowledgment remains observe-only',async()=>{
+  const f=fixture({ambiguous:true,external:true});
   const result=await f.adapter.send(binding,binding,prompt,requestId);
   assert.equal(result.ok,false);assert.notEqual(result.notRecorded,true);assert.ok(result.receipt);
   const observed=await f.adapter.send(binding,binding,prompt,requestId,{receipt:result.receipt,observeOnly:true});
@@ -97,7 +101,42 @@ test('passes provider-verified native policy to the approval card',async()=>{
   const p={threadId:nativeId,turnId:'turn',itemId:'tool',command:'git status',cwd:binding.cwd,availableDecisions:['accept','decline']};
   const client=f.client();client.onNotification('item/started',{...p,item:{type:'userMessage',clientId:receipt.operationId,content:[{type:'text',text:prompt}]}});
   assert.deepEqual(await client.onRequest('item/commandExecution/requestApproval',p,1),{decision:'accept'});
-  assert.deepEqual(f.calls.find(c=>c.method==='thread/resume').params,{threadId:nativeId,excludeTurns:true,approvalPolicy:'on-request',approvalsReviewer:'auto_review'});assert.deepEqual(receipt.nativeAccess,policy);assert.deepEqual(asked[0].nativeAccess,policy);assert.equal(asked[0].nativeSessionOption,false);await f.adapter.close();
+  assert.deepEqual(f.calls.find(c=>c.method==='thread/resume').params,{threadId:nativeId,excludeTurns:true,approvalPolicy:'on-request'});assert.deepEqual(receipt.nativeAccess,policy);assert.deepEqual(asked[0].nativeAccess,policy);assert.equal(asked[0].nativeSessionOption,false);await f.adapter.close();
+});
+
+test('room-owned Codex resume selects auto reviewer while retaining native deny and read-only policy',async()=>{
+ const policy={approvalPolicy:'never',sandboxMode:'read-only',approvalsReviewer:'guardian_subagent'};
+ const f=fixture({verifyThread:async()=>({...binding,verified:true,capabilities:{nativeAccess:policy}})});
+ await f.adapter.send(binding,binding,prompt,requestId,{toolApproval:'auto'});
+ assert.deepEqual(f.calls.find(c=>c.method==='thread/resume').params,{threadId:nativeId,excludeTurns:true,approvalPolicy:'never',sandbox:'read-only'});
+ assert.deepEqual(f.calls.find(c=>c.method==='turn/start').params,{threadId:nativeId,clientUserMessageId:f.calls.find(c=>c.method==='turn/start').params.clientUserMessageId,input:[{type:'text',text:prompt}],approvalsReviewer:'auto_review'});
+ const client=f.client();
+ assert.deepEqual(await client.onRequest('item/commandExecution/requestApproval',{threadId:nativeId,turnId:'turn',itemId:'tool',command:'git status',cwd:binding.cwd},1),{decision:'decline'});
+ await f.adapter.close();
+});
+
+test('switching a room-owned Codex delivery back from auto leaves no reviewer override on resume',async()=>{
+ let reviewer='user';
+ const f=fixture({verifyThread:async()=>({...binding,verified:true,capabilities:{nativeAccess:{approvalPolicy:'on-request',approvalsReviewer:reviewer}}})});
+ await f.adapter.send(binding,binding,prompt,requestId,{toolApproval:'auto'});
+ reviewer='auto_review'; // Native state may reflect the prior Room turn.
+ await f.adapter.send(binding,binding,prompt,randomUUID(),{toolApproval:'inherit'});
+ const resumes=f.calls.filter(c=>c.method==='thread/resume');
+ assert.equal(resumes.length,2);
+ assert.equal(resumes[0].params.approvalsReviewer,undefined);
+ assert.equal(resumes[1].params.approvalsReviewer,undefined);
+ const starts=f.calls.filter(c=>c.method==='turn/start');
+ assert.equal(starts[0].params.approvalsReviewer,'auto_review');
+ assert.equal(starts[1].params.approvalsReviewer,undefined);
+ await f.adapter.close();
+});
+
+test('a restarted Codex adapter does not apply a stale room auto override',async()=>{
+ const f=fixture({verifyThread:async()=>({...binding,verified:true,capabilities:{nativeAccess:{approvalPolicy:'on-request',approvalsReviewer:'auto_review'}}})});
+ await f.adapter.send(binding,binding,prompt,requestId,{toolApproval:'inherit'});
+ assert.equal(f.calls.find(c=>c.method==='thread/resume').params.approvalsReviewer,undefined);
+ assert.equal(f.calls.find(c=>c.method==='turn/start').params.approvalsReviewer,undefined);
+ await f.adapter.close();
 });
 
 test('uses a native session approval only when Codex explicitly offers it',async()=>{

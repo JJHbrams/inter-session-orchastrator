@@ -61,7 +61,15 @@ test('actual manual Codex dialog submits direct after typing identity and never 
  writable.checked=true;writable.dispatchEvent(new document.defaultView.Event('change'));
  assert.equal(automatic.checked,true); assert.equal(automatic.disabled,false);
  await document.querySelector('form').onsubmit({preventDefault(){}});
- assert.deepEqual(calls,[{path:'/api/sessions/codex-direct',body:{provider:'codex',nativeId:'typed-thread',cwd:'C:/typed',host:'codex/local',profile:'default',roomId:'room-fixed',readOnly:false,automaticInput:true,toolApproval:'inherit'}}]);
+ assert.deepEqual(calls,[{path:'/api/sessions/codex-direct',body:{provider:'codex',nativeId:'typed-thread',cwd:'C:/typed',host:'codex/local',profile:'default',roomId:'room-fixed',readOnly:false,automaticInput:true}}]);
+});
+
+test('direct invitation exposes a room default plus the three explicit approval choices',async()=>{
+ const {document}=await inviteHarness();
+ const policy=document.querySelector('[name=toolApproval]');
+ assert.equal(policy.value,'room');
+ assert.deepEqual([...policy.options].map(option=>option.value),['room','inherit','auto','decline']);
+ assert.match(policy.parentElement.textContent,/자동 모드 사용/);
 });
 
 test('legacy local catalog and read-only upgrade dialogs use direct submit without a duplicate room join',async()=>{
@@ -113,8 +121,23 @@ test('Codex direct members show direct transport, hide Orca-only controls, and r
  assert.ok([...result.element.querySelectorAll('button')].some(b=>b.textContent.includes('자동 전달')));
 });
 
-test('direct membership exposes an accessible per-room approval policy without claiming to change sandbox',async()=>{
- const member={id:'m',session_id:'s',alias:'Saved Codex',provider:'codex',native_id:'thread-42',cwd:'C:/work',mode:'resume',handle:'thread-42',incarnation:'history:1',tool_approval:'decline',capabilities:{transport:'codex-direct',automaticInput:false,followup:true,nativeAccess:{approvalPolicy:'on-request',sandboxMode:'workspace-write'}}};const room={id:'r',members:[member],deliveries:[],chair:null,chair_runs:[]},document=new JSDOM('<main></main>').window.document;let changed='';const result=renderSessionDetail({document,room,member,view:sessionPresentation(room,member),avatar:()=>document.createElement('span'),actions:{settings(){},output(){},automation(){},toolApproval:value=>{changed=value},reinvite(){},provision(){},leave(){},recheck(){},reconcile(){}}});const select=result.element.querySelector('select[aria-label="도구 승인 정책"]');assert.equal(select.value,'decline');assert.match(result.element.textContent,/원래 앱의 결정은 바꾸지 않아요/);assert.match(result.element.textContent,/sandbox: workspace-write/);select.value='inherit';await select.onchange();assert.equal(changed,'inherit');
+test('direct membership exposes an accessible per-room approval policy',async()=>{
+ const member={id:'m',session_id:'s',alias:'Saved Codex',provider:'codex',native_id:'thread-42',cwd:'C:/work',mode:'resume',handle:'thread-42',incarnation:'history:1',tool_approval:'decline',effective_tool_approval:'decline',capabilities:{transport:'codex-direct',automaticInput:false,followup:true,nativeAccess:{approvalPolicy:'on-request',sandboxMode:'workspace-write'}}};const room={id:'r',members:[member],deliveries:[],chair:null,chair_runs:[]},document=new JSDOM('<main></main>').window.document;let changed='';const result=renderSessionDetail({document,room,member,view:sessionPresentation(room,member),avatar:()=>document.createElement('span'),actions:{settings(){},output(){},automation(){},toolApproval:value=>{changed=value},reinvite(){},provision(){},leave(){},recheck(){},reconcile(){}}});const select=result.element.querySelector('select[aria-label="도구 승인 정책"]');assert.equal(select.value,'decline');assert.match(result.element.textContent,/추가 승인 요청만 거부/);assert.match(result.element.textContent,/Provider 기록 · 승인: on-request/);select.value='inherit';await select.onchange();assert.equal(changed,'inherit');
+});
+
+test('external-host membership states that its host mode cannot be changed here',()=>{
+ const member={id:'m',session_id:'s',alias:'Drey-owned Claude',provider:'claude',native_id:'thread-42',cwd:'C:/work',mode:'live_attach',ownership:'borrowed',capabilities:{transport:'orca-terminal'}};
+ const room={id:'r',tool_approval:'auto',members:[member],deliveries:[],chair:null,chair_runs:[]},document=new JSDOM('<main></main>').window.document;
+ const result=renderSessionDetail({document,room,member,view:sessionPresentation(room,member),avatar:()=>document.createElement('span'),actions:{settings(){},output(){},automation(){},reinvite(){},provision(){},leave(){},recheck(){},reconcile(){}}});
+ assert.match(result.element.textContent,/Drey 등 외부 세션은 원래 host에서 권한을 관리/);
+ assert.equal(result.element.querySelector('select[aria-label="도구 승인 정책"]'),null);
+});
+
+test('verified writable Orca-native sessions expose inspection even without a legacy capability marker',()=>{
+ const member={id:'m',session_id:'s',alias:'Orca Claude',provider:'claude',native_id:'thread-42',cwd:'C:/work',mode:'live_attach',handle:'actor-42',incarnation:'runtime:1',ownership:'borrowed',tool_approval:'room',effective_tool_approval:'auto',capabilities:{transport:'orca-native-chat',nativeChat:{}}};
+ const room={id:'r',tool_approval:'auto',members:[member],deliveries:[],chair:null,chair_runs:[]},document=new JSDOM('<main></main>').window.document;let opened=0;
+ const result=renderSessionDetail({document,room,member,view:sessionPresentation(room,member),avatar:()=>document.createElement('span'),actions:{settings(){},output(){},automation(){},orcaPermission(){opened++;},reinvite(){},provision(){},leave(){},recheck(){},reconcile(){}}});
+ const button=[...result.element.querySelectorAll('button')].find(item=>item.textContent==='원본 Orca 채팅 권한 설정');assert.ok(button);assert.match(result.element.textContent,/Orca 원본 채팅 권한은 아래에서 따로 설정/);button.click();assert.equal(opened,1);
 });
 
 test('server reserves native registration for verification endpoint and routes native deliveries',async()=>{

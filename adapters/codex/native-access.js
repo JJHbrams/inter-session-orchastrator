@@ -3,7 +3,7 @@ import {isAbsolute, join, relative} from 'node:path';
 
 const approvals = new Set(['untrusted','on-request','on-failure','never']);
 const sandboxes = new Set(['read-only','workspace-write','danger-full-access','external-sandbox','managed','disabled']);
-const reviewers = new Set(['auto_review','guardian_subagent']);
+const reviewers = new Set(['user','auto_review','guardian_subagent']);
 function sandboxName(value) {
   if (typeof value==='string' && value.startsWith('{')) {
     try { value=JSON.parse(value); } catch { return null; }

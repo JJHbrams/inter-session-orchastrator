@@ -3,6 +3,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {verifyClaudeTranscript} from './direct-session.js';
+import {claudeAutoPermissionPolicy} from './permission-policy.js';
 
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const isClaudeCreate=id=>typeof id==='string'&&uuid.test(id);
@@ -18,7 +19,7 @@ export function createClaudeSessionLauncher({
   command=process.env.CLAUDE_SESSION_COMMAND||(process.platform==='win32'?join(homedir(),'.local','bin','claude.exe'):'claude'),
   configDirectory=process.env.CLAUDE_CONFIG_DIR||join(homedir(),'.claude'),
   spawnProcess=nodeSpawn, verify=async()=>null,
-  verifyInitialPrompt=verifyClaudeInitialPrompt, startupTimeoutMs=120000
+  verifyInitialPrompt=verifyClaudeInitialPrompt, permissionPolicy=claudeAutoPermissionPolicy, startupTimeoutMs=120000
 }={}) {
   const running=new Map();
   const observe=async input=>{
@@ -48,6 +49,8 @@ export function createClaudeSessionLauncher({
         if(prompt===null)args.push('--tools','');
         if(input.model)args.push('--model',input.model);
         if(input.effort)args.push('--effort',input.effort);
+        const policy=input.toolApproval==='auto'?await permissionPolicy({configDirectory,cwd:input.cwd}):null;
+        if(input.toolApproval==='auto'&&policy?.allowAuto===true)args.push('--permission-mode','auto');
         if(prompt!==null&&input.toolApproval==='decline')args.push('--permission-prompts','none');
         // The positional prompt follows every option behind the CLI's supported
         // end-of-options delimiter so user text such as "--help" is never parsed

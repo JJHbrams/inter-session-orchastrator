@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import {randomUUID} from 'node:crypto';
+import {createOrcaPermissionSettings} from './permission-settings.js';
 
 const exec = promisify(execFile), require = createRequire(import.meta.url), timeoutMs = 15_000;
 const fail = (reasonCode, reason = reasonCode) => ({ ok: false, reasonCode, reason });
@@ -91,12 +92,22 @@ function correlated(page, requestId, receipt, incomplete = false) {
   return { ok: true, stage: 'reply', receipt: { ...receipt, userItemId: idOf(user), turnId,observedFence:page.fence,correlation:'correlated_reply' }, reply: { body: assistants.map(textOf).join('\n\n'),finalBody:textOf(assistants.at(-1)), turnId:body.turnId||turnId, turnItemId: turnId, userItemId: idOf(user), itemIds: assistants.map(idOf) } };
 }
 
-export function createOrcaNativeChatAdapter({ call: givenCall = null, mutation: givenMutation = null,operationIdFactory=null,moduleLoader=require, clientFactory = null, resolveExecutable = executable,metadataTimeoutMs=750 } = {}) {
+export function createOrcaNativeChatAdapter({ call: givenCall = null, mutation: givenMutation = null,optionMutation=null,operationIdFactory=null,moduleLoader=require, clientFactory = null, resolveExecutable = executable,metadataTimeoutMs=750 } = {}) {
   let callPromise = givenCall ? Promise.resolve(givenCall) : null, mutationPromise = givenMutation ? Promise.resolve(givenMutation) : null, executablePromise = null;
   const resolvedExecutable = () => executablePromise ||= resolveExecutable();
   const metadataCallOptions={timeoutMs:Math.min(750,Math.max(1,Number(metadataTimeoutMs)||750))};
   const rpc = async (method, params, options) => unwrap(await (callPromise ||= defaultCallFactory({ clientFactory, resolveExecutable: resolvedExecutable })).then(call => call(method, params, options)));
   const history = (sessionId,cursor=null,limit=200,options) => rpc('agentSession.history',{sessionId,direction:cursor?'before':'tail',limit,...(cursor?{cursor}:{})},options);
+  const permissionSettings=createOrcaPermissionSettings({verify,preflight,rpc,history,metadataCallOptions,loadMutation:async()=>{
+    if(optionMutation)return optionMutation;
+    const bin=await resolvedExecutable();
+    const {structuredAgentSessionPayloadFingerprint,createStructuredAgentSessionOperationId}=moduleLoader(installedModule(bin,['shared','agent-session','lifecycle','operations','structured-agent-session-mutation.js']));
+    return (sessionId,expectedRuntimeFence,mode)=>{
+      const fields={key:'permissionMode',value:mode};
+      return {envelope:{sessionId,expectedRuntimeFence,clientOperationId:createStructuredAgentSessionOperationId(randomUUID),
+        payloadFingerprint:structuredAgentSessionPayloadFingerprint({method:'agentSession.setOption',sessionId,fields})},...fields};
+    };
+  }});
   async function allHistory(sessionId,requestId,receipt) {
     const first=await history(sessionId),items=new Map(),submissions=new Map(),seen=new Set(),observedTurns=new Map();let current=first,latestTurn=first.page?.latestTurn||null,covered=false,incomplete=false,stopReason=null;
     const submissionSignature=row=>JSON.stringify({clientMessageId:row?.clientMessageId,providerItemId:row?.providerItemId,fence:row?.fence,payloadFingerprint:row?.payloadFingerprint,answeredInTurn:row?.answeredInTurn?.turnItemId||null,dispatchState:row?.dispatchState||null,resolvedAt:row?.resolvedAt||null});
@@ -185,7 +196,7 @@ export function createOrcaNativeChatAdapter({ call: givenCall = null, mutation: 
       if(!supportsNativeChat(status))return {runtimeId:status?.runtimeId||null,sessions:[],errors:['Orca native Chat capabilities unavailable']};
       for (let start = 0; start < candidates.length; start += 4) { const rows = await Promise.all(candidates.slice(start, start + 4).map(async found => ({ found, detail: await history(found.tab.sessionId,null,1,readOptions) }))); for (const { found, detail } of rows) if (detail?.ok === true && detail.page?.sessionId===found.tab.sessionId && detail?.providerSession?.id && Number.isInteger(detail.page.fence)&&detail.page.fence>=0) sessions.push({...binding({ status, found, detail }),title:found.tab.title||null}); }
       return { runtimeId: status.runtimeId, sessions };
-    }, verify, preflight, observe,
+    }, verify, preflight, observe, permissionSettings,
     async readMetadata(bindingInput,session){
       if(!nativeBindingSnapshot(bindingInput)||bindingInput.provider!==session?.provider||nativeOf(bindingInput)!==nativeOf(session)||cwdOf(bindingInput)!==cwdOf(session))return fail('identity_changed');
       const before=await verify({...bindingInput,incarnation:null},null,null,{rpcOptions:metadataCallOptions});

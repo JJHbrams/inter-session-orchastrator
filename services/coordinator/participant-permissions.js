@@ -32,7 +32,11 @@ export class ParticipantPermissions {
         Buffer.byteLength(JSON.stringify(input)) > 65536) return deny('permission_request_invalid');
     const owner = this.resolveDelivery(request);
     if (!owner) return deny('permission_owner_unavailable');
-    if (owner.tool_approval === 'decline') return deny('permission_policy_declined');
+    const approval = owner.effective_tool_approval ?? owner.tool_approval ?? 'inherit';
+    if (approval === 'decline') return deny('permission_policy_declined');
+    // Native auto is configured before dispatch.  If the provider still asks this
+    // bridge, it deliberately delegated this exact escalation to the operator.
+    // Never turn a room preference into a blanket host-side approval.
     const nativeSession = request.provider === 'codex' && request.nativeSessionOption === true;
     const nativeRule = nativePermissionSuggestion(request);
     const repeat = nativeSession ? null : repeatedApproval(request, owner);
@@ -75,7 +79,7 @@ export class ParticipantPermissions {
       pending.finish(deny('permission_owner_changed'));
       return false;
     }
-    if (allow && owner.tool_approval === 'decline') {
+    if (allow && (owner.effective_tool_approval ?? owner.tool_approval ?? 'inherit') === 'decline') {
       pending.finish(deny('permission_policy_declined'));
       return false;
     }
@@ -102,9 +106,11 @@ export class ParticipantPermissions {
 export function permissionOwner(store, {requestId, operationId, sessionId, provider='claude'}) {
   if (provider!=='claude' && provider!=='codex') return null;
   const row = store.db.prepare(`
-    SELECT d.id, mb.room_id AS roomId, mb.tool_approval, s.id AS sessionId, s.cwd
+    SELECT d.id, mb.room_id AS roomId, mb.tool_approval,
+      COALESCE(d.tool_approval,CASE WHEN mb.tool_approval IS NULL OR mb.tool_approval='room' THEN r.tool_approval ELSE mb.tool_approval END) AS effective_tool_approval,
+      s.id AS sessionId, s.cwd
     FROM participant_dispatches p JOIN deliveries d ON d.id=p.delivery_id
-    JOIN memberships mb ON mb.id=d.membership_id JOIN sessions s ON s.id=mb.session_id
+    JOIN memberships mb ON mb.id=d.membership_id JOIN rooms r ON r.id=mb.room_id JOIN sessions s ON s.id=mb.session_id
     JOIN bindings b ON b.id=d.binding_id JOIN writers w ON w.session_id=s.id
     JOIN attempts a ON a.id=p.attempt_id AND a.delivery_id=d.id AND a.fence=w.fence
     WHERE p.host_request_id=? AND s.native_id=? AND s.provider=?

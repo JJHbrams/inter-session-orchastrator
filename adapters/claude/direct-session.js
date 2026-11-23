@@ -8,6 +8,7 @@ import {join, resolve, isAbsolute} from 'node:path';
 import {spawn} from 'node:child_process';
 import {ClaudeSessionLease, createProcessInspector} from './session-lease.js';
 import {createDreyPeerTransport} from './drey-peer.js';
+import {claudeAutoPermissionPolicy} from './permission-policy.js';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -233,6 +234,7 @@ export function createClaudeSessionAdapter({
   dreyPeerTransport = null,
   requestPermission = null,
   environment = process.env,
+  permissionPolicy = claudeAutoPermissionPolicy,
   startupTimeoutMs = 20000,
   pollIntervalMs = 100,
   maxLineBytes = 4_000_000,
@@ -441,7 +443,7 @@ export function createClaudeSessionAdapter({
     }
     return refusal('journal_result_unknown',{receipt:journal.receipt,stage:'unknown'});
   }
-  async function send(binding,session,prompt,requestId,{observeOnly=false,receipt=null,onPrepared=null,allowDreyPeer=false}={}) {
+  async function send(binding,session,prompt,requestId,{observeOnly=false,receipt=null,onPrepared=null,allowDreyPeer=false,toolApproval='inherit'}={}) {
     if (observeOnly) return readJournal(receipt,requestId,prompt,binding,session);
     // A durable receipt can only be observed, never used as permission to create another process.
     if (receipt) return readJournal(receipt,requestId,prompt,binding,session);
@@ -594,10 +596,15 @@ export function createClaudeSessionAdapter({
       await persist({status:'launching'});
       const env = {...environment,CLAUDE_CONFIG_DIR:configDirectory};
       delete env.CLAUDECODE;
+      // Only this Room-owned resume may select Claude's native automatic mode.
+      // Host control requests are never auto-accepted by this adapter.
+      const policy=toolApproval==='auto'?await permissionPolicy({configDirectory,cwd:binding.cwd,nativeId:nativeId(binding)}):null;
+      const permissionArgs=toolApproval==='auto'&&policy?.allowAuto===true
+        ? ['--permission-mode','auto']
+        : ['--permission-prompts','host','--permission-prompt-tool','stdio'];
       child = spawnProcess(command,[
         '--resume',nativeId(binding),'--print','--input-format','stream-json',
-        '--output-format','stream-json','--verbose','--permission-prompts','host',
-        '--permission-prompt-tool','stdio'
+        '--output-format','stream-json','--verbose',...permissionArgs
       ],{cwd:binding.cwd,env,windowsHide:true,shell:false,stdio:['pipe','pipe','pipe']});
       const job = {
         child, finished, receipt:structuredClone(prepared), verifiedChild:null,
