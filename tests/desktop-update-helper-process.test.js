@@ -44,11 +44,13 @@ job.parentPid = process.pid;
 await writeFile(jobFile, JSON.stringify(job));
 const child = spawn(node, [helper, jobFile], { detached: true, shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
 child.once('error', error => { console.error(error.stack); process.exit(2); });
-child.once('exit', async code => { console.error('helper exited before handoff: ' + code + ' ' + await readFile(new URL('result.json', new URL('file:///' + jobFile.replaceAll('\\\\', '/'))), 'utf8').catch(() => 'no result')); process.exit(3); });
+const beforeHandoffExit = async code => { console.error('helper exited before handoff: ' + code + ' ' + await readFile(new URL('result.json', new URL('file:///' + jobFile.replaceAll('\\\\', '/'))), 'utf8').catch(() => 'no result')); process.exit(3); };
+child.once('exit', beforeHandoffExit);
 child.on('message', async message => {
   if (message?.type !== 'ready' || message.token !== job.token) return;
-  if (mode === 'commit') child.send({ type: 'commit', token: job.token });
-  if (mode === 'abort') child.send({ type: 'abort', token: job.token });
+  child.removeListener('exit', beforeHandoffExit);
+  try { await new Promise((resolveSend, rejectSend) => child.send({ type: mode, token: job.token }, error => error ? rejectSend(error) : resolveSend())); }
+  catch (error) { console.error(error.stack); process.exit(4); }
   child.disconnect();
   await writeFile(parentExited, 'host exited');
   process.exit(0);
