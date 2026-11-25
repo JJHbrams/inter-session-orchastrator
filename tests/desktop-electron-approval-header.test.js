@@ -39,7 +39,8 @@ test('the main window can set room permissions through settings and invitation r
   assert.equal(trusted(request(method,orcaPath,{frame:{url:origin+'/report'}})),false);
  }
  for(const path of [room+'/tool-approval', room+'/sessions/123e4567-e89b-42d3-a456-426614174001/tool-approval',
-  room+'/join', room+'/sessions/create', '/api/sessions/codex-direct','/api/sessions/claude-direct','/api/sessions/native-chat']){
+  room+'/join', room+'/sessions/create', '/api/sessions/codex-direct','/api/sessions/claude-direct','/api/sessions/native-chat',
+  '/api/consultation-grants','/api/consultation-grants/123e4567-e89b-42d3-a456-426614174000/revoke']){
   assert.equal(trusted(request('POST',path)),token);
   assert.equal(trusted(request('POST',path,{webContentsId:99})),false);
   assert.equal(trusted(request('GET',path)),false);

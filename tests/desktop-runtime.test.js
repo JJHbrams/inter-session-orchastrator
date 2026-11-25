@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, access } from 'node:fs/promises';
+import { mkdtemp, rm, access, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer, request } from 'node:http';
@@ -18,6 +18,19 @@ async function operator(baseUrl){
  const body=await response.json(),cookie=response.headers.get('set-cookie').split(';')[0];
  return {headers:{cookie,'x-csrf-token':body.csrf,'content-type':'application/json',origin:new URL(baseUrl).origin},cookie};
 }
+
+test('desktop consultation clients discover the current ephemeral port after restart',async t=>{
+ const {profile,runtime}=await fixture(t,{desktopHost:true});
+ const endpoint=join(profile,'consultation-endpoint.json');
+ for(let boot=0;boot<2;boot++){
+   const info=await runtime.start();
+   const published=JSON.parse(await readFile(endpoint,'utf8'));
+   assert.equal(published.baseUrl,new URL(info.baseUrl).origin);
+   assert.deepEqual(Object.keys(published).sort(),['baseUrl','instanceId']);
+   await runtime.close();
+   await assert.rejects(access(endpoint),{code:'ENOENT'});
+ }
+});
 function raw(baseUrl,path,headers){return new Promise((ok,fail)=>{
  const req=request(new URL(path,baseUrl),{headers},res=>{res.resume();res.on('end',()=>ok(res.statusCode))});req.on('error',fail);req.end();
 })}

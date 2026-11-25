@@ -144,6 +144,11 @@ export class ParticipantDispatcher {
       return {deliveryId:row.id,state:'skipped',message:readiness.reason};
     }
     if(this.debates?.reactive&&!this.debates.reactive.canStartParticipant(row.message_id))return {deliveryId:row.id,state:'skipped',message:'안건의 동시 응답 한도를 기다리고 있어.'};
+    if(this.consultationPermission && !this.consultationPermission(row)){
+      const reason='원래 세션의 자동 입력 동의를 기다리는 중입니다.';
+      this.store.db.prepare("UPDATE deliveries SET blocked_reason=? WHERE id=? AND state='queued' AND blocked_reason IS NOT ?").run(reason,row.id,reason);
+      return {deliveryId:row.id,state:'skipped',message:reason};
+    }
     let configPath;
     try { configPath = nativeChat(row)||directNative(row) ? '' : this.config(row); } catch (error) { return { deliveryId: row.id, state: 'skipped', message: error.message }; }
     const hostRequestId = row.request_id;

@@ -23,6 +23,7 @@ import {createAgentOffice} from '/agent-office.js';
 import {createOfficeController} from '/office-controller.js';
 import {UNASSIGNED_CHANNEL_KEY,bindChannelDisclosure,createChannelNav,expandParentForNewRoom,parseReferenceHash,syncRoomChannelOptions} from '/channel-nav.js';
 import {showReferenceDialog} from '/reference-links.js';
+import {createConsultationUI} from '/consultation-ui.js';
 let current, rooms=[], channels=[], pendingSend, selectedRoomId,showArchived=false;const draftBodies=new Map(); const $=s=>document.querySelector(s);
 const connection=document.createElement('div');connection.id='connection';connection.setAttribute('role','status');connection.hidden=true;$('.conversation-notices').before(connection);
 const api=createApiClient({onConnection:state=>{connection.hidden=state==='online';connection.textContent=state==='offline'?'연결 끊김 · 입력은 보존돼. 로컬 서버가 돌아오면 자동으로 다시 연결할게.':state==='reconnecting'?'로컬 서버에 다시 연결하는 중…':'';}});
@@ -53,13 +54,14 @@ function actionIcon(name){
 function decorateAction(button,name){if(!button)return;const label=button.textContent;button.replaceChildren(actionIcon(name),text('span',label,'tool-label'));button.setAttribute('aria-label',label);button.title=label;}
 function renderToolbar(){for(const [id,icon] of [['invite','invite'],['createChair','chair'],['workspaceButton','workspace'],['pause','pause'],['archive','archive'],['limits','settings']])decorateAction($('#'+id),icon);}
 function error(value=''){const e=$('#error');e.textContent=value;e.hidden=!value}
+const consultationUI=createConsultationUI({request:req,onError:error});
 function active(){return current&&!current.archived_at}
 function visibleRooms(){return rooms.filter(room=>showArchived||(!room.archived_at&&!channels.find(channel=>channel.id===room.channel_id)?.archived_at));}
 async function ensureVisibleSelection(){
  const visible=visibleRooms();if(current&&visible.some(room=>room.id===current.id))return openRoom(current.id,false);
  if(current)draftBodies.set(current.id,$('#body').value);
  if(visible.length)return openRoom(visible[0].id);
- current=null;permissionPanel.render(null);officeController.setRoom(null);selectedRoomId=null;timelineSignature=undefined;decisionSignature=undefined;attachmentComposer.setRoom(null);$('#body').value='';$('#title').textContent='토론장을 선택하세요';
+ current=null;consultationUI.renderRoom(null);permissionPanel.render(null);officeController.setRoom(null);selectedRoomId=null;timelineSignature=undefined;decisionSignature=undefined;attachmentComposer.setRoom(null);$('#body').value='';$('#title').textContent='토론장을 선택하세요';
  $('#timeline').replaceChildren(text('div',showArchived?'토론장을 만들어 대화를 시작해보세요.':'표시할 토론장이 없어요. 새로 만들거나 보관 항목을 확인해보세요.','empty'));
  $('#chairProfile').replaceChildren();$('#participants').replaceChildren();$('#decisions').replaceChildren();$('#summaryStatus').textContent='';selectedSessionKey=null;memberDetailSignature='';participantRenderSignature='';$('#memberDetail').textContent='참여 세션을 선택해줘.';$('#workspaceDetail').textContent='토론장을 선택해줘.';
  renderNav();renderMentionMenu();renderPreview();updateRoomControls();renderChairControl();$('#pause').disabled=true;$('#archive').disabled=true;
@@ -294,7 +296,7 @@ async function openRoom(id,scroll=true,preserveReferenceHash=false){
   const previousId=current?.id,view=await req('/api/rooms/'+id);
   if(id!==selectedRoomId)return;
   if(previousId&&previousId!==id)draftBodies.set(previousId,$('#body').value);
-  current=view;officeController.setRoom(current.id);attachmentComposer.setRoom(current.id);permissionPanel.render(current);
+  current=view;consultationUI.renderRoom(current);officeController.setRoom(current.id);attachmentComposer.setRoom(current.id);permissionPanel.render(current);
   if(previousId!==current.id){$('#body').value=draftBodies.get(current.id)||'';selectedSessionKey=null;memberDetailSignature='';}
   $('#title').textContent=current.name+(current.archived_at?' · 보관됨':current.paused_at?' · 중지됨':'');$('.eyebrow').textContent=(channels.find(c=>c.id===current.channel_id)?.name||'채널 없음')+' / 토론장';$('#pause').textContent=current.paused_at?'재개':'중지';$('#pause').disabled=!active();$('#archive').textContent=current.archived_at?'보관 해제':'토론장 보관';$('#archive').disabled=false;renderNav();renderParticipants();renderMemberDetail();renderTimeline();renderDecisions();renderMentionMenu();updateRoomControls();renderChairControl();renderToolbar();loadWorkspace(current.id);await agendaUI?.setRoom(current.id);if(scroll||follow)$('#timeline').scrollTop=$('#timeline').scrollHeight;
  }catch(e){if(e.code!=='NETWORK_UNCERTAIN')error(e.message)}
@@ -598,6 +600,11 @@ let polling=false;
 let handledReferenceHash='';
 async function followReferenceHash(){
  const raw=location.hash.slice(1),route=parseReferenceHash(raw);if(!route)return false;if(raw===handledReferenceHash)return !(route.roomId&&current?.id===route.roomId);if(route.error){error(route.error);return true;}const {channelId,roomId,agendaId}=route;
+ // An MCP caller can create the linked room between GUI polling cycles.
+ if(roomId && !rooms.some(item=>item.id===roomId)){
+   await refresh(false);
+   if(location.hash.slice(1)!==raw)return true;
+ }
  const room=roomId&&rooms.find(item=>item.id===roomId),channel=channelId&&channels.find(item=>item.id===channelId);if((roomId&&!room)||(channelId&&room&&room.channel_id!==channelId)){error('참조 대상 채널 또는 토론장을 찾을 수 없습니다.');handledReferenceHash=raw;return true;}if(!room){if(!channel){error('참조 대상 채널을 찾을 수 없습니다.');handledReferenceHash=raw;return true;}channelNav.expand(channelId);renderNav();const {d,f}=dialog('채널 토론장');f.append(text('p',`${channel.name}의 토론장을 읽기 전용으로 열어.`,'muted'));for(const item of rooms.filter(value=>value.channel_id===channelId)){f.append(memberButton(item.name,()=>{d.close();openRoom(item.id);}));}f.append(memberButton('닫기',()=>d.close()));d.showModal();handledReferenceHash=raw;return true;}
  const parentChannel=channel||channels.find(item=>item.id===room.channel_id);if(room.archived_at||parentChannel?.archived_at){showArchived=true;$('#showArchived').setAttribute('aria-checked','true');}if(parentChannel)channelNav.expand(parentChannel.id);await openRoom(roomId,true,true);if(!agendaId){handledReferenceHash=raw;return true;}if(location.hash.slice(1)!==raw)return true;const agendas=await req(`/api/rooms/${roomId}/agendas`);if(location.hash.slice(1)!==raw)return true;if(!(agendas.agendas||[]).some(item=>item.id===agendaId)){error('참조 대상 안건을 찾을 수 없습니다.');handledReferenceHash=raw;return true;}await agendaUI?.refresh();if(location.hash.slice(1)!==raw)return true;await agendaUI?.open?.(agendaId);handledReferenceHash=raw;return true;
 }

@@ -345,3 +345,18 @@ dialog.reference-copy-dialog{width:min(900px,90dvw);max-height:90dvh;overflow:au
 .pending-permissions button { margin-inline-end: 8px; }
 .rich-body .room-output-link { display:inline; padding:0; border:0; border-radius:0; background:none; color:var(--teal); font:inherit; text-align:inherit; text-decoration:underline; cursor:pointer; overflow-wrap:anywhere; }
 .rich-body .room-output-link:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+
+.consultation-dialog{width:min(46rem,90vw);max-height:85vh;overflow:auto}
+.consultation-grant-form{display:grid;gap:.75rem}
+.consultation-grant-form h2,.consultation-grant-form h3,.consultation-grant-form p{margin:0}
+.consultation-grant-form>label,.consultation-limits label{display:grid;gap:.25rem}
+.consultation-limits{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.6rem}
+.consultation-limits input{min-width:0}
+.consultation-session-list{max-height:14rem;overflow:auto}
+.consultation-session-list label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:0 .5rem;padding:.3rem}
+.consultation-session-list input[type=checkbox]{width:auto;grid-row:span 2}
+.consultation-session-list small{overflow-wrap:anywhere;opacity:.75}
+.consultation-config{max-height:9rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.consultation-grant-row,.consultation-status{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+.consultation-status{padding:.4rem .6rem}
+.consultation-grant-row button,.consultation-status button{margin-left:auto}

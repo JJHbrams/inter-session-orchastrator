@@ -1,7 +1,7 @@
 import {ParticipantPermissions, permissionOwner} from './participant-permissions.js';
 import {RoomHistory} from './history.js';
 import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile, rename, unlink } from 'node:fs/promises';
 import { createReadStream, mkdirSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -35,12 +35,18 @@ import {createNativeModelSettings} from '../../adapters/orca/model-settings.js';
 import {createReferenceService} from './references.js';
 import {AppUpdates} from './app-updates.js';
 import {OfficeObserver} from '../../adapters/office/observer.js';
+import {ConsultationGrants} from './consultation-grants.js';
+import {Consultations} from './consultations.js';
+import {consultationAdmin, consultationMcp} from './consultation-api.js';
 const sourceRoot=resolve(import.meta.dirname,'../..');
 /** Each runtime owns its routes, stores and authentication state. Importing performs no I/O. */
 function createCoordinator(options={}){
 let root=sourceRoot,staticRoot=join(root,'apps','desktop'),port=4318,host='127.0.0.1',dbPath,resourceRoot=root,workspaceRoot=root;
 let store,chairs,participants,knowledge,debates,participantSettings,history,references,nativeChatAdapter,directAdapter,codexDirectAdapter,metadataObserver,officeObserver,creations,server,secret,csrf,cookieName,updates;
-let appVersion=null, permissions;
+let appVersion=null, permissions, grants, consultations;
+const baseUrl=()=>`http://${host}:${port}`;
+let endpointFile;
+const discoveryId=randomBytes(16).toString('hex');
 function approvalHost(req) {
  const supplied=req.headers['x-rooms-approval-token'];
  if (!options.approvalToken || typeof supplied!=='string') return false;
@@ -118,7 +124,7 @@ async function mcp(req,res,url){try {
  if(action==='room_request'){if(!Array.isArray(b.targets))throw Error('targets must be a membership ID list');if(b.agendaId)return json(res,201,debates.reactive.request(reg,{agendaId:b.agendaId,body:b.body,targets:b.targets,sourceIds:b.sourceIds||[],requestId:b.requestKey,replyTo:b.replyTo||null,attachmentIds:b.attachmentIds||[],evidence:b.evidence??null}));debates.reactive.beforeLegacyRequest(reg);return json(res,201,store.postWithEvidence({roomId:reg.room_id,senderSessionId:reg.session_id,body:b.body,attachmentIds:b.attachmentIds||[],evidence:b.evidence??null,kind:b.kind||'followup',targets:b.targets,requestKey:b.requestKey||null,expectedTurnId:b.expectedTurnId||null}));}
  return json(res,404,{error:'unknown room tool'});
  }catch(e){fail(res,e)}}
-async function api(req,res,url){try { if(!localHost(req))return json(res,403,{error:'Host validation failed'}); if(req.method==='GET'&&url.pathname==='/api/bootstrap'){const origin=req.headers.origin;if(origin&&origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed'});res.setHeader('Set-Cookie',`${cookieName}=${secret}; HttpOnly; SameSite=Strict; Path=/`);return json(res,200,{csrf,version:appVersion,limits:{bodyBytes:262144},capabilities:{externalLive:'unverified',desktopShell:'deferred'}})} if(!auth(req))return json(res,401,{error:'local authentication required',code:'AUTH_REQUIRED'}); if(req.method==='GET'&&url.pathname==='/api/updates/status')return json(res,200,updates.status()); if(await orcaPermissionApi(req,res,url,{store,adapter:nativeChatAdapter,approvalHost,mutation,body,json,updates}))return; if(await collaborationApi(req,res,url,{store,knowledge,debates,history,mutation,body,json,fail}))return; const attachment=attachmentRoute(url),workspaceArtifact=workspaceFileRoute(url),output=outputRoute(url);if(req.method==='GET'&&attachment)return sendAttachment(req,res,attachment[1],attachment[2],url);if(req.method==='GET'&&workspaceArtifact)return sendWorkspaceFile(req,res,workspaceArtifact[1],workspaceArtifact[2],url);if(req.method==='GET'&&output)return sendMessageOutput(req,res,output,url); if(req.method==='GET'&&url.pathname==='/api/rooms')return json(res,200,{rooms:store.rooms()}); if(req.method==='GET'&&url.pathname==='/api/channels')return json(res,200,{channels:store.channels()}); if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/sessions\/[^/]+\/output$/)){
+async function api(req,res,url){try { if(!localHost(req))return json(res,403,{error:'Host validation failed'}); if(req.method==='GET'&&url.pathname==='/api/bootstrap'){const origin=req.headers.origin;if(origin&&origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed'});res.setHeader('Set-Cookie',`${cookieName}=${secret}; HttpOnly; SameSite=Strict; Path=/`);return json(res,200,{csrf,version:appVersion,limits:{bodyBytes:262144},capabilities:{externalLive:'unverified',desktopShell:'deferred'}})} if(!auth(req))return json(res,401,{error:'local authentication required',code:'AUTH_REQUIRED'}); if(req.method==='GET'&&url.pathname==='/api/updates/status')return json(res,200,updates.status()); if(await consultationAdmin(req,res,url,{grants,engine:consultations,json,mutation,approvalHost,mustBeDesktop:!!options.approvalToken||options.desktopHost===true,baseUrl,body,root,endpointFile}))return; if(await orcaPermissionApi(req,res,url,{store,adapter:nativeChatAdapter,approvalHost,mutation,body,json,updates}))return; if(await collaborationApi(req,res,url,{store,knowledge,debates,history,mutation,body,json,fail}))return; const attachment=attachmentRoute(url),workspaceArtifact=workspaceFileRoute(url),output=outputRoute(url);if(req.method==='GET'&&attachment)return sendAttachment(req,res,attachment[1],attachment[2],url);if(req.method==='GET'&&workspaceArtifact)return sendWorkspaceFile(req,res,workspaceArtifact[1],workspaceArtifact[2],url);if(req.method==='GET'&&output)return sendMessageOutput(req,res,output,url); if(req.method==='GET'&&url.pathname==='/api/rooms')return json(res,200,{rooms:store.rooms()}); if(req.method==='GET'&&url.pathname==='/api/channels')return json(res,200,{channels:store.channels()}); if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/sessions\/[^/]+\/output$/)){
  const bits=url.pathname.split('/'),roomId=bits[3],sessionId=bits[5];
  const permitted=()=>store.db.prepare('SELECT b.* FROM bindings b JOIN memberships m ON m.session_id=b.session_id WHERE m.room_id=? AND m.session_id=? AND m.left_at IS NULL AND b.active=1').get(roomId,sessionId);
  const binding=permitted();if(!binding||JSON.parse(binding.capabilities).rawInspect!==true)return json(res,403,{error:'active room membership and rawInspect capability required'});
@@ -138,7 +144,7 @@ async function api(req,res,url){try { if(!localHost(req))return json(res,403,{er
      blockedReason:item.cwd?null:'원래 대화의 작업 폴더를 확인해 줘.'};
  });
  return json(res,200,{...catalog,sessions});
- } if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/office$/)){if(req.headers.origin&&req.headers.origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed',code:'ORIGIN_INVALID'});const roomId=url.pathname.split('/')[3];return json(res,200,await officeObserver.observe(store.room(roomId)));} if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/workspace$/))return json(res,200,workspaceInfo(store,url.pathname.split('/')[3])); if(req.method==='GET'&&url.pathname.startsWith('/api/rooms/')){const roomId=url.pathname.split('/')[3];observeCreations(roomId);return json(res,200,{...metadataObserver.decorate(store.room(roomId)),sessionCreations:creations.forRoom(roomId),pendingPermissions:approvalHost(req)?permissions.forRoom(roomId):[],agendas:debates.list(roomId).agendas});} if(req.method==='GET'&&url.pathname==='/api/discovery'){const terminal=await (options.discoverSessions||discover)(),native=await discoverNativeChats();return json(res,200,{...terminal,sessions:[...(terminal.sessions||[]),...(native.sessions||[])],errors:[...(terminal.errors||[]),...(native.errors||[])]});} if(req.headers.origin&&req.headers.origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed',code:'ORIGIN_INVALID'}); if(!mutation(req))return json(res,403,{error:'CSRF validation failed',code:'CSRF_INVALID'});
+ } if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/office$/)){if(req.headers.origin&&req.headers.origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed',code:'ORIGIN_INVALID'});const roomId=url.pathname.split('/')[3];return json(res,200,await officeObserver.observe(store.room(roomId)));} if(req.method==='GET'&&url.pathname.match(/^\/api\/rooms\/[^/]+\/workspace$/))return json(res,200,workspaceInfo(store,url.pathname.split('/')[3])); if(req.method==='GET'&&url.pathname.startsWith('/api/rooms/')){const roomId=url.pathname.split('/')[3];observeCreations(roomId);return json(res,200,{...metadataObserver.decorate(store.room(roomId)),sessionCreations:creations.forRoom(roomId),consultation:consultations.roomInfo(roomId),pendingPermissions:approvalHost(req)?permissions.forRoom(roomId):[],agendas:debates.list(roomId).agendas});} if(req.method==='GET'&&url.pathname==='/api/discovery'){const terminal=await (options.discoverSessions||discover)(),native=await discoverNativeChats();return json(res,200,{...terminal,sessions:[...(terminal.sessions||[]),...(native.sessions||[])],errors:[...(terminal.errors||[]),...(native.errors||[])]});} if(req.headers.origin&&req.headers.origin!==`http://${host}:${port}`)return json(res,403,{error:'Origin validation failed',code:'ORIGIN_INVALID'}); if(!mutation(req))return json(res,403,{error:'CSRF validation failed',code:'CSRF_INVALID'});
  const upload=url.pathname.match(/^\/api\/rooms\/([^/]+)\/attachments$/);
  const b=await body(req,req.method==='POST'&&upload?15*1024*1024:262144);
  if(req.method==='POST'&&url.pathname==='/api/updates/check')return json(res,200,await updates.check());
@@ -202,7 +208,7 @@ async function staticFile(req,res,path){
  if(path==='/reference-links.js'){try{const data=await readFile(join(staticRoot,'reference-links.js'));res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});return res.end(data)}catch{return json(res,404,{error:'not found'})}}
  const vendor={'/vendor/marked.js':'node_modules/marked/lib/marked.esm.js','/vendor/purify.js':'node_modules/dompurify/dist/purify.es.mjs','/vendor/pixi.mjs':'apps/desktop/vendor/pixi.mjs'}[path];
  if(vendor){try{const data=await readFile(join(root,vendor));res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});return res.end(data);}catch{return json(res,404,{error:'Run npm ci to install the local renderer dependencies'});}}
-if(path==='/mentions.js'){const data=await readFile(join(root,'packages/contracts/mentions.js'));res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'});return res.end(data)}const clean=path==='/'?'index.html':path.replace(/^\//,'');if(!["index.html","app.js","app-updates-ui.js","creation-form.js","directory-picker.js","session-location.js","new-session-dialog.js","orca-permission-dialog.js","agenda-ui.js","participant-settings-ui.js","participant-permissions.js","session-inspector.js","chair-settings.js","delivery-status.js","session-choice.js","api-client.js","layout.js","rich-text.js","attachments.js","room-outputs.js","static-html.js","channel-nav.js","style.css","agent-office.js","office-controller.js","office-pixi-scene.js","office-pixi-model.js","office-lounge-state.js","office-lounge-poses.js","office-lounge-layout.js","office-seat-frames.js","office-action-frames.js","office-composite-frames.js","office-chair-crown.js","office-scene-space.js","office-scene-occlusion.js","office-sprites.js","office.css","assets/office/office-background.png","assets/office/office-meeting-background.png","assets/office/office-chairless-background.png","assets/office/claude-floor-rest-v1.png","assets/office/codex-floor-rest-v1.png","assets/office/meeting-seats.png","assets/office/claude-chair-composite.png","assets/office/codex-chair-composite.png","assets/office/work-chair-composite.png","assets/office/claude-seated.png","assets/office/codex-seated.png","assets/office/claude-travel.png","assets/office/codex-travel.png","assets/office/work-torsos.png","assets/office/claude-sprites.png","assets/office/codex-sprites.png","assets/providers/claude.png","assets/providers/codex.png","assets/providers/antigravity.png","office-production-animation.js","office-production-helpers.js","office-development-sprites.js","office-pilot-facing.js","office-pilot-transitions.js","office-workspace-layout.js","office-helper-task-policy.js","office-pilot-object-layers.js","office-pilot-object-assets.js","assets/office/claude-canonical-bridge-v6.png","assets/office/claude-canonical-front-v5.png","assets/office/claude-carry-rear-v1.png","assets/office/claude-document-rear-v2.png","assets/office/office-objects-v2.png"].includes(clean))return json(res,404,{error:'not found'});try{const full=resolve(staticRoot,clean);if(!full.startsWith(staticRoot))throw Error();if((await stat(full)).isDirectory())throw Error();const data=await readFile(full);const type=full.endsWith('.js')?'text/javascript':full.endsWith('.css')?'text/css':full.endsWith('.png')?'image/png':'text/html';res.writeHead(200,{'Content-Type':type+(type==='image/png'?'':'; charset=utf-8'),'X-Content-Type-Options':'nosniff','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'"});res.end(data)}catch{json(res,404,{error:'not found'})}}
+if(path==='/mentions.js'){const data=await readFile(join(root,'packages/contracts/mentions.js'));res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','X-Content-Type-Options':'nosniff'});return res.end(data)}const clean=path==='/'?'index.html':path.replace(/^\//,'');if(!["index.html","app.js","consultation-ui.js","app-updates-ui.js","creation-form.js","directory-picker.js","session-location.js","new-session-dialog.js","orca-permission-dialog.js","agenda-ui.js","participant-settings-ui.js","participant-permissions.js","session-inspector.js","chair-settings.js","delivery-status.js","session-choice.js","api-client.js","layout.js","rich-text.js","attachments.js","room-outputs.js","static-html.js","channel-nav.js","style.css","agent-office.js","office-controller.js","office-pixi-scene.js","office-pixi-model.js","office-lounge-state.js","office-lounge-poses.js","office-lounge-layout.js","office-seat-frames.js","office-action-frames.js","office-composite-frames.js","office-chair-crown.js","office-scene-space.js","office-scene-occlusion.js","office-sprites.js","office.css","assets/office/office-background.png","assets/office/office-meeting-background.png","assets/office/office-chairless-background.png","assets/office/claude-floor-rest-v1.png","assets/office/codex-floor-rest-v1.png","assets/office/meeting-seats.png","assets/office/claude-chair-composite.png","assets/office/codex-chair-composite.png","assets/office/work-chair-composite.png","assets/office/claude-seated.png","assets/office/codex-seated.png","assets/office/claude-travel.png","assets/office/codex-travel.png","assets/office/work-torsos.png","assets/office/claude-sprites.png","assets/office/codex-sprites.png","assets/providers/claude.png","assets/providers/codex.png","assets/providers/antigravity.png","office-production-animation.js","office-production-helpers.js","office-development-sprites.js","office-pilot-facing.js","office-pilot-transitions.js","office-workspace-layout.js","office-helper-task-policy.js","office-pilot-object-layers.js","office-pilot-object-assets.js","assets/office/claude-canonical-bridge-v6.png","assets/office/claude-canonical-front-v5.png","assets/office/claude-carry-rear-v1.png","assets/office/claude-document-rear-v2.png","assets/office/office-objects-v2.png"].includes(clean))return json(res,404,{error:'not found'});try{const full=resolve(staticRoot,clean);if(!full.startsWith(staticRoot))throw Error();if((await stat(full)).isDirectory())throw Error();const data=await readFile(full);const type=full.endsWith('.js')?'text/javascript':full.endsWith('.css')?'text/css':full.endsWith('.png')?'image/png':'text/html';res.writeHead(200,{'Content-Type':type+(type==='image/png'?'':'; charset=utf-8'),'X-Content-Type-Options':'nosniff','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'"});res.end(data)}catch{json(res,404,{error:'not found'})}}
 async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/chair/')&&!url.pathname.match(/^\/api\/rooms\/[^/]+\/chair(?:\/settings)?$/))return false;if(!localHost(req)||!auth(req)){json(res,401,{error:'local authentication required',code:'AUTH_REQUIRED'});return true}try{if(req.method==='GET'&&url.pathname==='/api/chair/options'){json(res,200,getChairOptions());return true}if(req.method!=='POST'||!mutation(req)){json(res,403,{error:'CSRF validation failed',code:'CSRF_INVALID'});return true}if(updates?.fence)throw Object.assign(Error('Update preparation is in progress'),{code:'UPDATE_BUSY'});const input=await body(req),bits=url.pathname.split('/'),roomId=bits[3];if(bits[5]==='settings'){const chair=store.chair(roomId);normalizeChairSettings(input,{current:chair,options:getChairOptions()});json(res,200,{chair:store.updateChairSettings(roomId,input,getChairOptions())});return true}const room=store.room(roomId);if(room.archived_at||room.paused_at)throw Error('토론장을 재개한 뒤 좌장을 만들어줘.');const settings=normalizeChairSettings(input,{options:getChairOptions()});track(chairs.create(roomId,settings).catch(e=>console.error('Chair initialization failed: '+e.message)));json(res,202,store.chair(roomId));return true}catch(error){fail(res,error);return true}}
  root=resolve(options.resourceRoot||sourceRoot); resourceRoot=root;
  staticRoot=join(root,'apps','desktop');
@@ -213,6 +219,7 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
  const privateDir=resolve(options.privateDir||join(dirname(dbPath),'participants'));
  const configuredKnowledgeRoot=options.knowledgeRoot||process.env.ROOMS_KNOWLEDGE_ROOT;
  const knowledgeRoot=configuredKnowledgeRoot?resolve(configuredKnowledgeRoot):null;
+ endpointFile=options.desktopHost===true?join(dirname(dbPath),'consultation-endpoint.json'):null;
  const scheduler=options.scheduler!==false, updateScheduling=options.updateScheduling===true, pending=new Set();
  const requestedPort=port;
  let timer=null,started=false,closing=false,startPromise=null,closePromise=null,actualKnowledgeRoot=knowledgeRoot;
@@ -239,6 +246,7 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
  const tick=()=>{
   try{const revision=JSON.stringify({knowledge:knowledge.db.prepare('SELECT revision FROM knowledge_clock WHERE id=1').get().revision,changes:store.db.prepare('PRAGMA data_version').get(),events:store.db.prepare('SELECT count(*) n FROM events').get().n,messages:store.db.prepare('SELECT count(*) n FROM messages').get().n,reactions:store.db.prepare('SELECT count(*) n FROM reactions').get().n});if(revision!==tick.revision){knowledge.exportAll(knowledge.getSettings().storageRoot);tick.revision=revision}}
   catch(e){log.error?.('Knowledge export failed: '+e.message)}
+  if(!updates?.fence)track(consultations.tick());
   if(!updates?.fence)track(migrateDirectParticipants().then(()=>participants.tick()));
   if(updateScheduling)track(updates.tick());
   for(const room of store.rooms()){
@@ -253,6 +261,7 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
   const operation=(async()=>{
    let url;try{url=new URL(req.url,`http://${host}:${port}`)}catch{return json(res,400,{error:'invalid request URL'})}
    if(await chairSettingsApi(req,res,url))return;
+   if(url.pathname.startsWith('/consultation-mcp/'))return consultationMcp(req,res,url,{grants,engine:consultations,body,json,baseUrl,localHost,closing:()=>closing});
    if(url.pathname.startsWith('/mcp/'))return mcp(req,res,url);
    if(url.pathname.startsWith('/api/'))return api(req,res,url);
    return staticFile(req,res,url.pathname);
@@ -276,6 +285,8 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
      history=new RoomHistory(store,knowledge);knowledge.history=history;
      chairs=new ChairCoordinator(store,{history,runner:options.chairRunner||createChairRunner(),cwdForRoom:roomId=>store.chair(roomId)?.cwd||store.room(roomId).cwd||join(dirname(dbPath),'chairs',roomId)});
      debates=new DebateCoordinator(store,{chairs,knowledge});
+     grants=new ConsultationGrants(store);
+     consultations=new Consultations({store,chairs,debates,baseUrl,canStart:()=>!closing&&!updates?.fence});
      nativeChatAdapter=options.nativeChatAdapter||createOrcaNativeChatAdapter();
      permissions=new ParticipantPermissions(request=>permissionOwner(store,request));
      directAdapter=options.directAdapter||createClaudeSessionAdapter({processInspector:options.claudeProcessInspector,requestPermission:options.approvalToken?request=>permissions.request(request):null});
@@ -306,9 +317,17 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
      const activeUpdateOperations=()=>!!updates?.fence||!!chairs?.busy?.size||!!store.db.prepare("SELECT 1 FROM deliveries WHERE state NOT IN ('completed','cancelled','blocked','failed') LIMIT 1").get()||!!store.db.prepare("SELECT 1 FROM session_creations WHERE status IN ('pending','unknown') LIMIT 1").get()||!!store.db.prepare("SELECT 1 FROM chair_runs WHERE status NOT IN ('completed','failed','cancelled') LIMIT 1").get()||!!store.db.prepare("SELECT 1 FROM session_controls WHERE status='active' LIMIT 1").get();
      updates=options.updatesService||new AppUpdates({profileDir:dirname(dbPath),currentVersion:appVersion||'0.0.0',fetcher:options.updateFetch,now:options.updateNow,desktopHost:options.desktopHost===true,activeOperations:activeUpdateOperations});await updates.load?.();
      participants.debates=debates;participants.knowledge=knowledge;
+     participants.consultationPermission=row=>consultations.dispatchPermission(row);
      server=makeServer();
      await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,host,()=>{server.off('error',fail);ok()})});
      port=server.address().port;cookieName=`rooms_session_${port}`;participants.baseUrl=`http://${host}:${port}`;
+     if(endpointFile){
+       const temporary=endpointFile+'.'+discoveryId+'.tmp';
+       try{
+         await writeFile(temporary,JSON.stringify({baseUrl:baseUrl(),instanceId:discoveryId}),{flag:'wx',mode:0o600});
+         await rename(temporary,endpointFile);
+       }catch(error){await unlink(temporary).catch(()=>{});throw error}
+     }
      started=true;if(scheduler){timer=setInterval(tick,2000);timer.unref()}
      return runtime.info();
     }catch(error){if(server?.listening)await new Promise(ok=>server.close(ok));if(store?.db?.isOpen)store.db.close();throw error}
@@ -316,8 +335,8 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
    try{return await startPromise}finally{startPromise=null}
   },
   info(){if(started)actualKnowledgeRoot=knowledge.getSettings().storageRoot;return {host,port,baseUrl:`http://${host}:${port}/`,dbPath,privateDir,knowledgeRoot:actualKnowledgeRoot}},
-  async tick(){if(!started)throw Error('Coordinator is not started');await migrateDirectParticipants();return participants.tick();},
-  get server(){return server},get store(){return store},get participants(){return participants},get knowledge(){return knowledge},get debates(){return debates},get updates(){return updates},
+  async tick(){if(!started)throw Error('Coordinator is not started');await consultations.tick();await migrateDirectParticipants();return participants.tick();},
+  get server(){return server},get store(){return store},get participants(){return participants},get chairs(){return chairs},get consultations(){return consultations},get consultationGrants(){return grants},get knowledge(){return knowledge},get debates(){return debates},get updates(){return updates},
   async close({timeoutMs=5000}={}){
    if(startPromise)try{await startPromise}catch{return}
    if(closePromise)return closePromise;
@@ -328,7 +347,12 @@ async function chairSettingsApi(req,res,url){if(!url.pathname.startsWith('/api/c
     const deadline=Date.now()+timeoutMs;
     while(pending.size&&Date.now()<deadline)await Promise.race([Promise.allSettled([...pending]),new Promise(r=>setTimeout(r,25))]);
     if(pending.size){stopped.catch(()=>{});const error=Error('Coordinator has active operations');error.code='BUSY';throw error}
-    await stopped;actualKnowledgeRoot=knowledge.getSettings().storageRoot;store.db.close();started=false;closing=false;
+    await stopped;
+    if(endpointFile){
+      try{if(JSON.parse(await readFile(endpointFile,'utf8')).instanceId===discoveryId)await unlink(endpointFile);}
+      catch(error){if(error.code!=='ENOENT')log.error?.('Consultation endpoint cleanup failed: '+error.message);}
+    }
+    actualKnowledgeRoot=knowledge.getSettings().storageRoot;store.db.close();started=false;closing=false;
    })();
    try{await closePromise}finally{closePromise=null}
   }
